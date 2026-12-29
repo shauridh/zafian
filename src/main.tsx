@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { OnlineApp } from './OnlineApp'
+import { D1App } from './D1App'
 import './lib/native-printer-shim'
 import { registerPwa } from './lib/pwa'
 import { initStorage } from './lib/storage'
@@ -19,7 +20,7 @@ void initStorage()
   .then((storage) => {
     root.render(
       <StrictMode>
-        <OnlineApp storageWarning={storage.warning} />
+        {import.meta.env.VITE_POS_BACKEND === 'd1' ? <D1App storageWarning={storage.warning} /> : <OnlineApp storageWarning={storage.warning} />}
       </StrictMode>,
     )
   })

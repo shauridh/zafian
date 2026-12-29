@@ -1,5 +1,5 @@
 import type { Ingredient, Menu, RecipeLine } from './catalog'
-import type { CartItem, Transaction } from './pos'
+import type { CartItem, SaleRecipeLine, Transaction } from './pos'
 
 export type StockMovementType = 'purchase' | 'adjustment' | 'opname'
 
@@ -34,8 +34,41 @@ export type UsageRow = {
 
 const completed = (transaction: Transaction) => transaction.status === 'completed'
 
+/** Strictly preserve valid snapshots; malformed/absent legacy history stays unknown. */
+export function readRecipeSnapshot(value: unknown): SaleRecipeLine[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const lines: SaleRecipeLine[] = []
+  for (const line of value) {
+    if (!line || typeof line !== 'object' || typeof line.ingredientId !== 'string' || !line.ingredientId.trim()
+      || typeof line.qty !== 'number' || !Number.isFinite(line.qty) || line.qty <= 0
+      || typeof line.unitCost !== 'number' || !Number.isFinite(line.unitCost) || line.unitCost < 0) return undefined
+    lines.push({ ingredientId: line.ingredientId, qty: line.qty, unitCost: line.unitCost })
+  }
+  return lines
+}
+
+export function snapshotCartItems(items: CartItem[], menus: Menu[], ingredients: Ingredient[]): CartItem[] {
+  return items.map((item) => {
+    const menu = menus.find((m) => m.id === item.id)
+    if (!menu) throw new Error('Menu tidak ditemukan; periksa keranjang sebelum membayar.')
+    const recipeSnapshot = menu.recipe.map((line) => {
+      const ingredient = ingredients.find((i) => i.id === line.ingredientId)
+      if (!ingredient || !Number.isFinite(line.qty) || line.qty <= 0 || !Number.isFinite(ingredient.costPerUnit) || ingredient.costPerUnit < 0)
+        throw new Error('Resep/HPP tidak lengkap; periksa bahan sebelum membayar.')
+      return { ingredientId: line.ingredientId, qty: line.qty, unitCost: ingredient.costPerUnit }
+    })
+    return { id: item.id, name: item.name, category: item.category, price: item.price, qty: item.qty,
+      ...(item.emoji ? { emoji: item.emoji } : {}), ...(item.imageUrl && !item.imageUrl.startsWith('data:') ? { imageUrl: item.imageUrl } : {}), recipeSnapshot }
+  })
+}
+
+/** Legacy sales can only be estimated from current catalog, never claimed historical. */
+export function legacyCostCount(transactions: Transaction[]): number {
+  return transactions.filter((t) => completed(t) && t.items.some((i) => i.recipeSnapshot === undefined)).length
+}
+
 function recipeFor(item: CartItem, menus: Menu[]): RecipeLine[] {
-  return menus.find((menu) => menu.id === item.id)?.recipe ?? []
+  return item.recipeSnapshot ?? menus.find((menu) => menu.id === item.id)?.recipe ?? []
 }
 
 /** Pemakaian bahan teoretis dari transaksi selesai. */
@@ -117,6 +150,10 @@ export function cogsForTransactions(transactions: Transaction[], menus: Menu[], 
   let total = 0
   for (const transaction of transactions.filter(completed)) {
     for (const item of transaction.items) {
+      if (item.recipeSnapshot !== undefined) {
+        total += item.recipeSnapshot.reduce((sum, line) => sum + line.unitCost * line.qty, 0) * item.qty
+        continue
+      }
       const menu = menus.find((entry) => entry.id === item.id)
       if (!menu) continue
       const cost = menu.recipe.reduce((sum, line) => {

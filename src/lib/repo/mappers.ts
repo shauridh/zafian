@@ -1,7 +1,7 @@
 import type { CartItem, CashMovement, HeldOrder, PosStore, PreOrder, Shift, Transaction } from '../../domain/pos'
 import type { Expense } from '../../domain/accounting'
 import type { Ingredient, IngredientCategory, Menu, MenuCategory, RecipeLine } from '../../domain/catalog'
-import type { StockMovement } from '../../domain/inventory'
+import { readRecipeSnapshot, type StockMovement } from '../../domain/inventory'
 import type { AppSettings } from '../../domain/settings'
 import type { Row, TableName } from './gateway'
 
@@ -210,6 +210,7 @@ export function transactionFromRow(row: Row): Transaction {
         if (!id || qty <= 0) return []
         const imageUrl = typeof entry.imageUrl === 'string' && entry.imageUrl.trim() ? entry.imageUrl : undefined
         const emoji = typeof entry.emoji === 'string' && entry.emoji.trim() ? entry.emoji : undefined
+        const recipeSnapshot = readRecipeSnapshot(entry.recipeSnapshot)
         return [{
           id,
           name: text(entry.name, 'Menu'),
@@ -218,6 +219,7 @@ export function transactionFromRow(row: Row): Transaction {
           qty,
           ...(emoji ? { emoji } : {}),
           ...(imageUrl ? { imageUrl } : {}),
+          ...(recipeSnapshot !== undefined ? { recipeSnapshot } : {}),
         }]
       })
     : []

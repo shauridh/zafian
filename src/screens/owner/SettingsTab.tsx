@@ -16,7 +16,7 @@ import { buildTestReceiptText, printOutcomeMessage, printTestReceiptPreferred } 
 import type { OwnerTabProps } from './types'
 import { Field, FieldGroup } from './ui'
 
-export function SettingsTab({ store, setStore, notify, goTab }: OwnerTabProps) {
+export function SettingsTab({ store, setStore, notify, goTab, isMasterDataset=false }: OwnerTabProps) {
   const [businessName, setBusinessName] = useState(store.settings.businessName)
   const [outletName, setOutletName] = useState(store.settings.outletName)
   const [outletPhone, setOutletPhone] = useState(store.settings.outletPhone)
@@ -165,7 +165,7 @@ export function SettingsTab({ store, setStore, notify, goTab }: OwnerTabProps) {
   }
 
   const testPrint = async () => {
-    const outcome = await printTestReceiptPreferred(receiptLayout)
+    const outcome = await printTestReceiptPreferred({...receiptLayout,...(isMasterDataset?{stagingDataset:'master' as const}:{})})
     notify(printOutcomeMessage(outcome))
     // Auto-connect native dapat mengubah status tanpa pairing ulang.
     refreshPrinterStatus()
@@ -288,14 +288,14 @@ export function SettingsTab({ store, setStore, notify, goTab }: OwnerTabProps) {
             </div>
             <div>
               <span className="owner-preview-label">Pratinjau {paperWidth} mm • {copies} salinan • font {fontSizeLabel}</span>
-              <pre className="printer-preview" aria-label="Pratinjau struk">{buildTestReceiptText(receiptLayout)}</pre>
+              <pre className="printer-preview" aria-label="Pratinjau struk">{buildTestReceiptText({...receiptLayout,...(isMasterDataset?{stagingDataset:'master' as const}:{})})}</pre>
             </div>
           </div>
           <p className="owner-muted">Cetak memakai transport aktif di atas. Auto-print setelah pembayaran dan cetak ulang dari riwayat mengikuti transport yang sama; bila tidak ada printer terhubung, aplikasi membuka dialog cetak WebView/Android.</p>
         </section>
 
         <section className="owner-settings-card">
-          <div className="owner-setting-head"><span className="owner-stat-icon"><DatabaseBackup size={17} /></span><div><h2>Data aplikasi</h2><p className="owner-muted">{online ? 'Tersimpan di Supabase untuk outlet ini.' : 'Tersimpan lokal di perangkat ini.'}</p></div></div>
+          <div className="owner-setting-head"><span className="owner-stat-icon"><DatabaseBackup size={17} /></span><div><h2>Data aplikasi</h2><p className="owner-muted">{online ? (import.meta.env.VITE_POS_BACKEND==='d1'?'Tersimpan di Cloudflare D1 untuk outlet ini.':'Tersimpan di Supabase untuk outlet ini.') : 'Tersimpan lokal di perangkat ini.'}</p></div></div>
           <div className="owner-metric-list">
             <div><span>Versi skema</span><b>{store.schemaVersion}</b></div>
             <div><span>Transaksi</span><b>{store.transactions.length}</b></div>
@@ -311,7 +311,7 @@ export function SettingsTab({ store, setStore, notify, goTab }: OwnerTabProps) {
           <button type="button" className="owner-ghost danger" onClick={() => { void signOutOnline().catch((error: unknown) => notify(error instanceof Error ? error.message : 'Gagal keluar dari akun')) }}><LogOut size={14} /> Keluar dari akun</button>
           <div className="owner-setting-note">
             <strong>Keamanan</strong>
-            <span>Data dilindungi RLS. Jangan edit menu dari dua perangkat bersamaan — perubahan terakhir menang per baris.</span>
+            <span>{import.meta.env.VITE_POS_BACKEND==='d1'?'Sesi pemilik terenkripsi melalui HTTPS dan data dibatasi ke outlet. Konflik versi antar-perangkat ditolak; muat ulang dan rekonsiliasi sebelum transaksi berikutnya.':'Data dilindungi RLS. Jangan edit menu dari dua perangkat bersamaan — perubahan terakhir menang per baris.'}</span>
           </div>
         </section>}
 
@@ -329,7 +329,7 @@ export function SettingsTab({ store, setStore, notify, goTab }: OwnerTabProps) {
           </div>
           <div className="owner-setting-note">
             <strong>PWA</strong>
-            <span>{pwa.error || (pwa.active ? `Setelah kunjungan pertama, shell aplikasi bisa dibuka ulang tanpa jaringan. Data operasional ${online ? 'berada di Supabase dan butuh koneksi' : 'tetap tersimpan di perangkat ini'}.` : 'Aktif setelah build produksi dimuat ulang. Mode pengembangan tidak mendaftarkan service worker.')}</span>
+            <span>{pwa.error || (pwa.active ? `Setelah kunjungan pertama, shell aplikasi bisa dibuka ulang tanpa jaringan. Data operasional ${online ? (import.meta.env.VITE_POS_BACKEND==='d1'?'berada di Cloudflare D1 dan butuh koneksi untuk menyimpan transaksi':'berada di Supabase dan butuh koneksi') : 'tetap tersimpan di perangkat ini'}.` : 'Aktif setelah build produksi dimuat ulang. Mode pengembangan tidak mendaftarkan service worker.')}</span>
           </div>
         </section>
       </div>

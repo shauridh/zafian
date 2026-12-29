@@ -15,7 +15,7 @@ import {
   type Transaction,
   type TransactionStatus,
 } from '../domain/pos'
-import type { StockMovement } from '../domain/inventory'
+import { readRecipeSnapshot, type StockMovement } from '../domain/inventory'
 import { defaultSettings, type AppSettings, type ThemeMode } from '../domain/settings'
 
 const ORDER_TYPES: OrderType[] = ['Takeaway', 'Dine in', 'GoFood', 'GrabFood', 'ShopeeFood']
@@ -185,6 +185,7 @@ function normalizeItems(value: unknown): CartItem[] {
     if (!id || qty <= 0) return []
     const imageUrl = typeof item.imageUrl === 'string' && item.imageUrl.trim() ? item.imageUrl.trim() : undefined
     const emoji = typeof item.emoji === 'string' && item.emoji.trim() ? item.emoji : undefined
+    const recipeSnapshot = readRecipeSnapshot(item.recipeSnapshot)
     return [{
       id,
       name: text(item.name, 'Menu'),
@@ -193,6 +194,7 @@ function normalizeItems(value: unknown): CartItem[] {
       qty,
       ...(emoji ? { emoji } : {}),
       ...(imageUrl ? { imageUrl } : {}),
+      ...(recipeSnapshot !== undefined ? { recipeSnapshot } : {}),
     }]
   })
 }
@@ -289,7 +291,9 @@ function normalizeStockMovement(value: unknown, index: number, costOf: (ingredie
   if (!isObject(value)) return null
   const type = oneOf(value.type, ['purchase', 'adjustment', 'opname'] as const, 'adjustment')
   const qty = num(value.qty, 0)
-  if (!Number.isFinite(qty) || (type !== 'opname' && qty === 0)) return null
+  const openingNote = type === 'adjustment' && typeof value.note === 'string' && value.note.startsWith('[SALDO AWAL] ')
+  const validOpening = openingNote && typeof value.qty === 'number' && Number.isFinite(value.qty) && value.qty >= 0 && value.totalCost === 0
+  if (!Number.isFinite(qty) || (openingNote && !validOpening) || (type !== 'opname' && qty === 0 && !validOpening)) return null
   const ingredientId = text(value.ingredientId, '')
   let countedQty: number | undefined
   let systemQty: number | undefined

@@ -245,3 +245,6 @@ Ada dua bentuk distribusi: **web/PWA** (`dist/client` + Worker) dan **shell Andr
 - Gambar menu disimpan sebagai URL/data URL di kolom `menu_items.image_url`. Data URL besar membebani baris database; untuk katalog besar, gunakan Supabase Storage dan simpan URL-nya.
 - Antrean offline belum ada: di mode online, transaksi memerlukan koneksi ke Supabase. Shell PWA tetap bisa dibuka offline, tetapi data tidak dapat dimuat/ditulis sampai jaringan kembali.
 - Migration Supabase belum dieksekusi ke project nyata pada turn ini; validasi baru sebatas review SQL + `check:repo` dengan gateway tiruan.
+
+## Cloudflare production release
+See [release 1.1 documentation](docs/PRODUCTION-RELEASE-1.1.md) and [native release Android source](android-release/README.md).

@@ -4,6 +4,7 @@ import { ImagePlus, Plus, Trash2, X } from 'lucide-react'
 import { defaultRecipeQty, scaleRecipe, type Menu, type RecipeLine } from '../../domain/catalog'
 import type { PosStore } from '../../domain/pos'
 import { createId } from '../../lib/id'
+import { hasCompleteRecipe } from '../../lib/master-stock-ui'
 import { fileToMenuImage } from '../../lib/image'
 import { ConfirmDialog, Field, FieldGroup, Modal, money } from './ui'
 
@@ -13,9 +14,10 @@ type Props = {
   notify: (message: string) => void
   menu: Menu | null
   onClose: () => void
+  isMasterDataset?: boolean
 }
 
-export function MenuEditor({ store, setStore, notify, menu, onClose }: Props) {
+export function MenuEditor({ store, setStore, notify, menu, onClose, isMasterDataset=false }: Props) {
   const [name, setName] = useState(menu?.name ?? '')
   const [category, setCategory] = useState(menu?.category ?? store.categories[0]?.name ?? 'Lainnya')
   const [price, setPrice] = useState(menu ? String(menu.price) : '')
@@ -42,6 +44,7 @@ export function MenuEditor({ store, setStore, notify, menu, onClose }: Props) {
     const ingredient = store.ingredients.find((item) => item.id === line.ingredientId)
     return sum + (ingredient ? ingredient.costPerUnit * line.qty : 0)
   }, 0)
+  const complete=!isMasterDataset||hasCompleteRecipe(store,recipe)
   const margin = priceValue - hpp
   const marginPct = priceValue > 0 ? (margin / priceValue) * 100 : 0
   const categoryOptions = store.categories.some((item) => item.name === category) ? store.categories : [...store.categories, { id: 'current', name: category }]
@@ -184,7 +187,7 @@ export function MenuEditor({ store, setStore, notify, menu, onClose }: Props) {
             </>
           )}
           <div className="recipe-list">
-            {recipe.length === 0 && <p className="owner-muted">Belum ada bahan. Menu tetap bisa dijual tanpa resep, tetapi HPP tercatat Rp0.</p>}
+            {recipe.length === 0 && <p className="owner-muted">{isMasterDataset?'HPP belum lengkap. Menu tetap di katalog; transaksi tidak dapat diproses sebelum resep lengkap.':'Belum ada bahan. Menu tetap bisa dijual tanpa resep, tetapi HPP tercatat Rp0.'}</p>}
             {recipe.map((line, index) => {
               const ingredient = store.ingredients.find((item) => item.id === line.ingredientId)
               return (
@@ -206,8 +209,8 @@ export function MenuEditor({ store, setStore, notify, menu, onClose }: Props) {
           <button type="button" className="owner-ghost recipe-add" onClick={addLine} disabled={store.ingredients.length === 0}><Plus size={14} /> Tambah bahan</button>
           <p className="owner-muted">Jumlah terisi otomatis dari pemakaian standar bahan; ubah bila porsi menu ini berbeda.</p>
           <div className="hpp-summary">
-            <div><span>HPP per porsi</span><b>{money(hpp)}</b></div>
-            <div><span>Margin per porsi</span><b className={margin >= 0 ? 'ok' : 'bad'}>{money(margin)} • {marginPct.toFixed(0)}%</b></div>
+            <div><span>HPP per porsi</span><b>{complete?money(hpp):'Belum lengkap'}</b></div>
+            <div><span>Margin per porsi</span><b className={complete?(margin >= 0 ? 'ok' : 'bad'):'bad'}>{complete?`${money(margin)} • ${marginPct.toFixed(0)}%`:'—'}</b></div>
           </div>
           <p className="owner-muted">Total resep: {recipe.length} bahan. Margin dihitung dari harga jual saat ini.</p>
         </div>

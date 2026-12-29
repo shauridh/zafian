@@ -3,13 +3,14 @@ import { Eye, EyeOff, Pencil, Plus, Search, UtensilsCrossed } from 'lucide-react
 
 import type { Menu } from '../../domain/catalog'
 import { menuMargin } from '../../domain/catalog'
+import { hasCompleteRecipe } from '../../lib/master-stock-ui'
 import { createId } from '../../lib/id'
 import { MenuThumb } from '../../components/MenuThumb'
 import type { OwnerTabProps } from './types'
 import { EmptyState, money } from './ui'
 import { MenuEditor } from './MenuEditor'
 
-export function MenuTab({ store, setStore, notify }: OwnerTabProps) {
+export function MenuTab({ store, setStore, notify, isMasterDataset=false }: OwnerTabProps) {
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('Semua')
   const [editing, setEditing] = useState<Menu | 'new' | null>(null)
@@ -66,6 +67,7 @@ export function MenuTab({ store, setStore, notify }: OwnerTabProps) {
           <div className="owner-menu-grid">
             {filtered.map((menu) => {
               const metric = menuMargin(menu, store.ingredients)
+              const complete=!isMasterDataset||hasCompleteRecipe(store,menu.recipe)
               return (
                 <article className={menu.active ? 'owner-menu-card' : 'owner-menu-card is-off'} key={menu.id}>
                   <button className="owner-menu-photo" onClick={() => setEditing(menu)} aria-label={`Ubah ${menu.name}`}>
@@ -77,8 +79,7 @@ export function MenuTab({ store, setStore, notify }: OwnerTabProps) {
                     <b>{money(menu.price)}</b>
                   </div>
                   <div className="owner-menu-meta">
-                    <span>HPP {money(metric.hpp)}</span>
-                    <span className={metric.margin >= 0 ? 'ok' : 'bad'}>Margin {metric.marginPct.toFixed(0)}%</span>
+                    {complete?<><span>HPP {money(metric.hpp)}</span><span className={metric.margin >= 0 ? 'ok' : 'bad'}>Margin {metric.marginPct.toFixed(0)}%</span></>:<span className="bad">HPP belum lengkap · lengkapi resep</span>}
                   </div>
                   <div className="owner-menu-actions">
                     <button onClick={() => setEditing(menu)}><Pencil size={13} /> Edit</button>
@@ -97,6 +98,7 @@ export function MenuTab({ store, setStore, notify }: OwnerTabProps) {
           setStore={setStore}
           notify={notify}
           menu={editing === 'new' ? null : editing}
+          isMasterDataset={isMasterDataset}
           onClose={() => setEditing(null)}
         />
       )}

@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Sabana POS — Kasir FnB",
-  "short_name": "Sabana POS",
+  "name": "Zafian POS \u2014 Kasir FnB",
+  "short_name": "Zafian POS",
   "description": "POS offline-first untuk kasir FnB: pesanan, shift, stok bahan, HPP, laporan, dan backup.",
   "lang": "id",
   "start_url": "/",
@@ -9,7 +9,7 @@
   "display": "standalone",
   "orientation": "any",
   "background_color": "#fffaf3",
-  "theme_color": "#c62828",
+  "theme_color": "#a9291f",
   "icons": [
     {
       "src": "/icons/pwa-192.png",

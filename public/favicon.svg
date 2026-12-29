@@ -1,11 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ff8a5b"/>
-      <stop offset="1" stop-color="#ffc46b"/>
-    </linearGradient>
-  </defs>
-  <path d="M32 2C14 2 2 14 2 32s12 30 30 30 30-12 30-30S50 2 32 2z" fill="#161210"/>
-  <path d="M20 40 L32 18 L44 40" fill="none" stroke="url(#g)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="32" cy="44" r="3.5" fill="url(#g)"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="Zafian POS">
+  <rect width="108" height="108" rx="23" fill="#A9291F"/>
+  <path fill="#FFF5E8" d="M32 29Q32 26 35 26H73Q76 26 76 29V80L68 75 61 80 54 75 47 80 40 75 32 80Z"/>
+  <path fill="#A9291F" d="M40 36H68V42L49 64H68V71H40V65L59 43H40Z"/>
 </svg>

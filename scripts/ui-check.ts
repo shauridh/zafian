@@ -698,13 +698,18 @@ async function main(): Promise<number> {
 
     await payButton.click()
     await page.waitForSelector('.modal .payment-grid')
-    await page.locator('.modal .cash-input[type=number]').fill('1')
-    check('tombol bayar tunai terkunci saat uang kurang', await page.getByRole('button', { name: /Bayar & cetak struk/ }).isDisabled())
+    await page.getByRole('button',{name:'Digit 1',exact:true}).click()
+    check('tunai display hanya-baca tanpa IME',await page.locator('.cash-display-input').evaluate((el:HTMLInputElement)=>el.readOnly&&el.inputMode==='none'))
+    check('tombol bayar tunai terkunci saat uang kurang', await page.getByRole('button', { name: /Bayar & cetak struk|Simpan pembayaran/ }).isDisabled())
     check('peringatan uang kurang terlihat', await page.locator('.cash-short').count() === 1)
+    const presetValues=await page.locator('.cash-presets [data-cash-amount]').evaluateAll(buttons=>buttons.map(button=>Number((button as HTMLElement).dataset.cashAmount)))
+    check('nominal cepat uang pas pertama, maksimum 3 opsi relevan unik', presetValues[0]===soldPrice && presetValues.length<=4 && new Set(presetValues).size===presetValues.length && presetValues.slice(1).every(value=>value>soldPrice), JSON.stringify(presetValues))
+    await page.locator('.cash-presets [data-cash-amount]').nth(1).click()
+    check('nominal lebih tinggi menghitung kembalian', await page.locator('.change b').innerText()===`Rp${(presetValues[1]-soldPrice).toLocaleString('id-ID')}`)
     await page.locator('.exact-cash').click()
-    check('tombol bayar aktif setelah uang pas', await page.getByRole('button', { name: /Bayar & cetak struk/ }).isEnabled())
+    check('tombol bayar aktif setelah uang pas', await page.getByRole('button', { name: /Bayar & cetak struk|Simpan pembayaran/ }).isEnabled())
     await installPrintCapture()
-    await page.getByRole('button', { name: /Bayar & cetak struk/ }).click()
+    await page.getByRole('button', { name: /Bayar & cetak struk|Simpan pembayaran/ }).click()
     await settle(800)
     store = await readStore()
     const cashSale = [...store.transactions].reverse().find((transaction: any) => transaction.shiftId === openShift?.id)
@@ -718,7 +723,13 @@ async function main(): Promise<number> {
     await payButton.click()
     await page.waitForSelector('.modal .payment-grid')
     await page.locator('.payment', { hasText: 'QRIS' }).click()
-    await page.getByRole('button', { name: /Bayar & cetak struk/ }).click()
+    const qrisPay = page.getByRole('button', { name: /Bayar & cetak struk|Simpan pembayaran/ })
+    check('QRIS belum dikonfirmasi: tombol simpan terkunci', await qrisPay.isDisabled())
+    check('QRIS belum dikonfirmasi: status menunggu', (await page.locator('.qris-note').innerText()).includes('Menunggu konfirmasi'))
+    check('QRIS checkbox di footer bukan isi scroll', await page.locator('.checkout-action .qris-check input').count()===1&&await page.locator('.checkout-tender-scroll .qris-check').count()===0)
+    await page.locator('.qris-check input').check()
+    check('QRIS manual terkonfirmasi: tombol simpan aktif', await qrisPay.isEnabled())
+    await qrisPay.click()
     await settle(700)
     store = await readStore()
     const qrisSale = [...store.transactions].reverse().find((transaction: any) => transaction.shiftId === openShift?.id && transaction.paymentMethod === 'QRIS')
@@ -770,6 +781,8 @@ async function main(): Promise<number> {
     await page.getByPlaceholder('Jam pengambilan').fill('2026-10-29T10:00')
     await page.locator('.payment', { hasText: 'QRIS' }).click()
     await page.locator('.dp-presets button').nth(1).click()
+    check('DP QRIS wajib konfirmasi merchant manual', await page.getByRole('button', { name: 'Simpan pre-order' }).isDisabled())
+    await page.getByRole('checkbox', { name: /DP sudah masuk/ }).check()
     await page.getByRole('button', { name: 'Simpan pre-order' }).click()
     await settle(600)
     store = await readStore()
@@ -783,6 +796,8 @@ async function main(): Promise<number> {
     const startedPreorder = store.preOrders.find((order: any) => order.customerName === 'Uji Preorder')
     const preorderSale = store.transactions.find((transaction: any) => transaction.id === startedPreorder?.transactionId)
     check('pre-order mulai diproses membuat penjualan', startedPreorder?.status === 'processing' && preorderSale?.paymentMethod === 'QRIS', startedPreorder?.status ?? 'tidak ada')
+    check('pelunasan QRIS wajib konfirmasi merchant manual', await page.getByRole('button', { name: 'Pelunasan' }).isDisabled())
+    await page.getByRole('checkbox', { name: /Dana QRIS telah dicek/ }).check()
     await page.getByRole('button', { name: 'Pelunasan' }).click()
     await settle(600)
     store = await readStore()
@@ -861,7 +876,9 @@ async function main(): Promise<number> {
     { name: '1024x600', width: 1024, height: 600 },
     { name: '1280x800', width: 1280, height: 800 },
     { name: '800x1280', width: 800, height: 1280 },
+    { name: '320x480', width: 320, height: 480 },
     { name: '360x640', width: 360, height: 640 },
+    { name: '412x915', width: 412, height: 915 },
   ]) {
     let sizeContext: BrowserContext | undefined
     try {
@@ -873,6 +890,163 @@ async function main(): Promise<number> {
       await sizePage.waitForTimeout(500)
       const metrics = await sizePage.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }))
       check(`tanpa overflow horizontal ${viewport.name}`, metrics.scrollWidth === metrics.clientWidth, `selisih=${metrics.scrollWidth - metrics.clientWidth}`)
+      if(viewport.width===320){
+        const dock=sizePage.locator('.mobile-cart-cta')
+        await dock.click();await sizePage.waitForSelector('#opening-float')
+        await sizePage.locator('.modal').getByRole('button',{name:'Buka shift',exact:true}).click();await sizePage.waitForSelector('.modal',{state:'hidden'})
+        await sizePage.locator('.cashier-quick-item').first().click();await dock.click()
+        await sizePage.getByRole('button',{name:/Proses pesanan/}).click()
+        const cash=sizePage.locator('.cash-display-input')
+        check('HP 320x480: tunai hanya-baca tanpa IME',await cash.evaluate((el:HTMLInputElement)=>el.readOnly&&el.inputMode==='none'))
+        await sizePage.locator('.exact-cash').click()
+        check('HP 320x480: uang pas, simpan tetap tersedia',await sizePage.locator('.checkout-action .checkout-btn').isEnabled())
+        await sizePage.locator('.payment',{hasText:'QRIS'}).click()
+        const compactGeometry=async()=>sizePage.evaluate(()=>{
+          const confirm=document.querySelector('.checkout-action .qris-check')!.getBoundingClientRect(),pay=document.querySelector('.checkout-action .checkout-btn')!.getBoundingClientRect(),scroll=document.querySelector('.checkout-tender-scroll')!.getBoundingClientRect()
+          const visible=window.visualViewport;const top=visible?.offsetTop??0,bottom=top+(visible?.height??window.innerHeight)
+          return {visible:confirm.top>=top&&confirm.bottom<=pay.top+1&&pay.bottom<=bottom+1&&scroll.bottom<=confirm.top+1,confirmHeight:confirm.height,payHeight:pay.height}
+        })
+        check('HP 320x480: checkbox dan simpan QRIS tidak tertutup',(await compactGeometry()).visible)
+        await sizePage.locator('.qris-reference summary').click()
+        await sizePage.setViewportSize({width:320,height:250})
+        await sizePage.locator('[aria-label="Referensi transaksi QRIS"]').focus()
+        await sizePage.locator('[aria-label="Referensi transaksi QRIS"]').scrollIntoViewIfNeeded()
+        await sizePage.waitForTimeout(100)
+        check('HP 320x250 simulasi keyboard: konfirmasi dan CTA QRIS tetap terjangkau',(await compactGeometry()).visible)
+        await sizePage.setViewportSize({width:320,height:480})
+        await sizePage.locator('.checkout-action .qris-check input').check()
+        check('HP 320x480: QRIS siap hanya setelah centang manual',await sizePage.locator('.checkout-action .checkout-btn').isEnabled())
+        if(WITH_SHOTS)await sizePage.screenshot({path:resolve(SHOTS,'payment-qris-320x480.png')})
+        await sizePage.locator('.modal-close').click()
+      }
+      if (viewport.width === 360 || viewport.width === 412) {
+        const dock = sizePage.locator('.mobile-cart-cta')
+        check('HP: aksi kas dan keranjang di bawah terlihat', await dock.isVisible())
+        await dock.click()
+        await sizePage.waitForSelector('#opening-float')
+        await sizePage.locator('.modal').getByRole('button', {name:'Buka shift', exact:true}).click()
+        await sizePage.waitForSelector('.modal', {state:'hidden'})
+        const quick = sizePage.locator('.cashier-quick')
+        check(`HP ${viewport.name}: outlet tanpa riwayat tidak mengarang terlaris`,(await quick.getAttribute('data-ranked'))==='false'&&(await quick.locator('h2').innerText())==='Menu cepat')
+        const quickFirst = quick.locator('.cashier-quick-item').first()
+        const quickBox = await quickFirst.boundingBox()
+        check(`HP ${viewport.name}: shortcut pertama target sentuh dan kategori/dock tetap terlihat`,Boolean(quickBox&&quickBox.height>=44&&quickBox.width>=44&&quickBox.x>=0&&quickBox.x+quickBox.width<=viewport.width+1)&&await sizePage.locator('.category-row').isVisible()&&await dock.isVisible())
+        await quickFirst.click()
+        check('HP: keranjang menampilkan jumlah dari shortcut', (await dock.innerText()).includes('1 item'))
+        await dock.click()
+        check('HP: keranjang terbuka sebagai panel penuh', await sizePage.locator('.order-panel').isVisible() && !(await sizePage.locator('.catalog').isVisible()))
+        const tap = await sizePage.locator('.qty button').first().boundingBox()
+        check('HP: stepper minimal 44px', Boolean(tap && tap.width>=44 && tap.height>=44))
+        check('HP: tombol proses bisa dijangkau', await sizePage.getByRole('button',{name:/Proses pesanan/}).isVisible())
+        await sizePage.getByRole('button',{name:/Proses pesanan/}).click()
+        check('HP: checkout terbuka', await sizePage.locator('.modal .payment-grid').isVisible())
+        const exact = sizePage.locator('.cash-presets .exact-cash')
+        const exactBox=await exact.boundingBox()
+        check(`HP ${viewport.name}: uang pas terlihat ≥44px tanpa membuka keyboard otomatis`,Boolean(exactBox&&exactBox.height>=44&&exactBox.width>=44&&exactBox.y+exactBox.height<=viewport.height)&&await exact.evaluate(element=>document.activeElement===element))
+        await exact.click()
+        const payBox=await sizePage.locator('.checkout-action .checkout-btn').boundingBox()
+        check(`HP ${viewport.name}: uang pas menampilkan kembalian nol dan tombol simpan tetap terlihat`,(await sizePage.locator('.change b').innerText())==='Rp0'&&Boolean(payBox&&payBox.y+payBox.height<=viewport.height&&payBox.y>=0)&&await sizePage.locator('.checkout-action .checkout-btn').isEnabled())
+        if(WITH_SHOTS)await sizePage.screenshot({path:resolve(SHOTS,`quick-cash-exact-${viewport.name}.png`)})
+        await sizePage.locator('.modal-close').click()
+        await sizePage.locator('.mobile-cart-back').click()
+        check('HP: kembali ke katalog tanpa menghapus pesanan', await sizePage.locator('.catalog').isVisible() && (await dock.innerText()).includes('1 item'))
+        await sizePage.locator('.menu-card').nth(1).click()
+        await sizePage.locator('.menu-card').nth(2).click()
+        await dock.click()
+        const typeChips=await sizePage.locator('.order-types .type-btn').evaluateAll(els=>els.map(el=>{const r=el.getBoundingClientRect();return {width:r.width,height:r.height,top:r.top,left:r.left,right:r.right}}))
+        check(`HP ${viewport.name}: lima chip satu baris, sentuh 44px, tidak terpotong`,typeChips.length===5&&typeChips.every(c=>c.width>=44&&c.height>=44&&Math.abs(c.top-typeChips[0].top)<1&&c.left>=0&&c.right<=viewport.width+1),JSON.stringify(typeChips))
+        const orderZones = await sizePage.evaluate(() => {
+          const panel = document.querySelector('.order-panel') as HTMLElement
+          const types = panel.querySelector('.order-types') as HTMLElement
+          const items = panel.querySelector('.cart-list') as HTMLElement
+          const footer = panel.querySelector('.order-footer') as HTMLElement
+          const pay = footer.querySelector('.checkout-btn') as HTMLElement
+          const t = types.getBoundingClientRect(), i = items.getBoundingClientRect(), f = footer.getBoundingClientRect(), p = pay.getBoundingClientRect()
+          return { panelOverflow:getComputedStyle(panel).overflow, itemsOverflow:getComputedStyle(items).overflowY, typeBelowHeader:t.top>=0, separated:t.bottom<=i.top+1 && i.bottom<=f.top+1, payInView:p.bottom<=window.innerHeight+1&&p.top>=0, lineCount:items.querySelectorAll('.cart-line').length, pageScroll:window.scrollY, order:panel.style.display||getComputedStyle(panel).display }
+        })
+        check(`HP ${viewport.name}: 3 item takeaway, ketiga zona tidak menimpa, bayar terlihat tanpa scroll halaman`, orderZones.lineCount===3 && orderZones.separated && orderZones.payInView && orderZones.pageScroll===0 && orderZones.order==='grid' && orderZones.panelOverflow==='hidden' && orderZones.itemsOverflow==='auto', JSON.stringify(orderZones))
+        if(WITH_SHOTS) await sizePage.screenshot({path:resolve(SHOTS,`cart-three-items-${viewport.name}.png`)})
+        await sizePage.locator('.mobile-cart-back').click()
+        const cards = sizePage.locator('.menu-card')
+        const count = await cards.count()
+        for(let i=3;i<Math.min(count,14);i++) await cards.nth(i).click()
+        await dock.click()
+        await sizePage.getByRole('button',{name:'Dine in',exact:true}).click()
+        const scroller = sizePage.locator('.cart-list')
+        const beforeLong = await sizePage.evaluate(() => {
+          const items=document.querySelector('.cart-list') as HTMLElement
+          const types=document.querySelector('.order-types') as HTMLElement
+          const footer=document.querySelector('.order-footer') as HTMLElement
+          return { top:types.getBoundingClientRect().top,bottom:footer.getBoundingClientRect().top,height:items.clientHeight,full:items.scrollHeight }
+        })
+        await scroller.evaluate(el=>{el.scrollTop=el.scrollHeight})
+        const lastLine = scroller.locator('.cart-line').last()
+        const lastQtyBefore = Number(await lastLine.locator('.qty b').innerText())
+        await lastLine.locator('.qty button').last().click()
+        const lastQtyAfter = Number(await lastLine.locator('.qty b').innerText())
+        const afterLong = await sizePage.evaluate(() => {
+          const items=document.querySelector('.cart-list') as HTMLElement
+          const types=document.querySelector('.order-types') as HTMLElement
+          const footer=document.querySelector('.order-footer') as HTMLElement
+          const last=items.querySelector('.cart-line:last-child .qty') as HTMLElement
+          const t=types.getBoundingClientRect(),i=items.getBoundingClientRect(),f=footer.getBoundingClientRect(),q=last.getBoundingClientRect()
+          return { top:t.top,bottom:f.top,lastVisible:q.top>=i.top-1 && q.bottom<=i.bottom+1,separated:t.bottom<=i.top+1 && i.bottom<=f.top+1,scroll:items.scrollTop,pageScroll:window.scrollY }
+        })
+        check(`HP ${viewport.name}: daftar panjang benar-benar membutuhkan scroll internal`, beforeLong.full>beforeLong.height, JSON.stringify(beforeLong))
+        check(`HP ${viewport.name}: dine-in item terakhir dapat diubah, tipe dan bayar tetap, hanya list scroll`, lastQtyAfter===lastQtyBefore+1 && afterLong.lastVisible && afterLong.separated && Math.abs(afterLong.top-beforeLong.top)<2 && Math.abs(afterLong.bottom-beforeLong.bottom)<2 && afterLong.pageScroll===0 && (beforeLong.full<=beforeLong.height||afterLong.scroll>0),JSON.stringify({beforeLong,afterLong}))
+        check(`HP ${viewport.name}: tipe dine-in aktif`, await sizePage.getByRole('button',{name:'Dine in',exact:true}).getAttribute('aria-pressed')==='true')
+        if(WITH_SHOTS) await sizePage.screenshot({path:resolve(SHOTS,`cart-long-list-${viewport.name}.png`)})
+        await sizePage.getByRole('button',{name:/Proses pesanan/}).click()
+        const payInput=sizePage.getByRole('textbox',{name:'Catatan pesanan'}); // delivery-only field, cash input checked below
+        const cashInput=sizePage.locator('.modal [aria-label="Uang diterima"]')
+        check(`HP ${viewport.name}: modal pembayaran terpisah dan kolom uang diterima tersedia`,await cashInput.isVisible()&&!(await payInput.count()))
+        check(`HP ${viewport.name}: cash display read-only, inputMode none (tidak perlu keyboard perangkat)`,await cashInput.evaluate((el:HTMLInputElement)=>el.readOnly&&el.inputMode==='none'))
+        // Approximate Android resized viewport: keyboard/browser chrome consumes vertical pixels.
+        // This is responsive layout emulation, not proof of actual system IME behavior.
+        await sizePage.locator('.payment',{hasText:'QRIS'}).click()
+        const qrisGeometry=async()=>sizePage.evaluate(()=>{
+          const checkRect=document.querySelector('.checkout-action .qris-check')!.getBoundingClientRect(),payRect=document.querySelector('.checkout-action .checkout-btn')!.getBoundingClientRect(),scrollRect=document.querySelector('.checkout-tender-scroll')!.getBoundingClientRect()
+          const vv=window.visualViewport;const top=vv?.offsetTop??0,bottom=top+(vv?.height??window.innerHeight)
+          return checkRect.top>=top&&checkRect.bottom<=payRect.top+1&&payRect.bottom<=bottom+1&&scrollRect.bottom<=checkRect.top+1
+        })
+        check(`HP ${viewport.name}: konfirmasi manual QRIS dan CTA terlihat tanpa scroll`,await qrisGeometry())
+        await sizePage.locator('.qris-reference summary').click()
+        const ref=sizePage.locator('[aria-label="Referensi transaksi QRIS"]')
+        await sizePage.setViewportSize({width:viewport.width,height:Math.min(390,viewport.height-200)})
+        await ref.focus()
+        await ref.scrollIntoViewIfNeeded()
+        await sizePage.waitForTimeout(100)
+        const modalFit=await sizePage.evaluate(()=>{
+          const modal=document.querySelector('.modal') as HTMLElement
+          const input=document.querySelector('.modal [aria-label="Referensi transaksi QRIS"]') as HTMLElement
+          const m=modal.getBoundingClientRect(),r=input.getBoundingClientRect()
+          return m.top>=0&&m.bottom<=window.innerHeight+1&&r.top>=m.top-1&&r.bottom<=m.bottom+1
+        })
+        check(`HP ${viewport.name}: referensi, konfirmasi QRIS dan CTA tetap terjangkau pada simulasi viewport keyboard pendek`,modalFit&&await qrisGeometry())
+        await sizePage.setViewportSize({width:viewport.width,height:viewport.height})
+        await sizePage.locator('.modal-close').click()
+        await sizePage.getByRole('button',{name:'GoFood',exact:true}).click()
+        await sizePage.getByRole('button',{name:/Proses pesanan/}).click()
+        const noteInput=sizePage.locator('.modal textarea.note-input')
+        await sizePage.setViewportSize({width:viewport.width,height:Math.min(390,viewport.height-200)})
+        await noteInput.focus()
+        await noteInput.scrollIntoViewIfNeeded()
+        const noteVisible=await noteInput.isVisible()
+        check(`HP ${viewport.name}: catatan delivery terjangkau saat viewport keyboard pendek`,noteVisible)
+        await sizePage.setViewportSize({width:viewport.width,height:viewport.height})
+        await sizePage.locator('.modal-close').click()
+        await sizePage.locator('.mobile-cart-back').click()
+        await sizePage.getByRole('button',{name:'Buka mode pemilik'}).click()
+        await sizePage.waitForSelector('.owner-dashboard')
+        const ownerPeriodButtons=await sizePage.locator('.dashboard-period .owner-period-tab').evaluateAll(els=>els.map(el=>{const r=el.getBoundingClientRect();return{width:r.width,height:r.height,left:r.left,right:r.right}}))
+        check(`HP ${viewport.name}: filter dashboard terlihat dan sentuh 44px`,ownerPeriodButtons.length===5&&ownerPeriodButtons.every(r=>r.width>=44&&r.height>=44&&r.left>=0&&r.right<=viewport.width+1))
+        check(`HP ${viewport.name}: outlet tanpa transaksi lunas menunjukkan omzet Rp0 + keadaan kosong, laba tidak ditaksir`,(await sizePage.locator('.dashboard-hero').innerText()).includes('Rp0')&&(await sizePage.locator('.dashboard-hero').innerText()).includes('Belum ada transaksi lunas')&&await sizePage.locator('.dashboard-empty').count()>0)
+        const dashboardOverflow=await sizePage.evaluate(()=>({width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth}))
+        check(`HP ${viewport.name}: dashboard tanpa overflow horizontal`,dashboardOverflow.width===dashboardOverflow.scrollWidth,JSON.stringify(dashboardOverflow))
+        await sizePage.getByRole('button',{name:'Periode Kustom'}).click()
+        check(`HP ${viewport.name}: tanggal kustom tetap tersedia`,await sizePage.getByLabel('Tanggal mulai ringkasan').isVisible()&&await sizePage.getByLabel('Tanggal akhir ringkasan').isVisible())
+        if(WITH_SHOTS)await sizePage.screenshot({path:resolve(SHOTS,`dashboard-empty-${viewport.name}.png`)})
+      }
       if (WITH_SHOTS) await sizePage.screenshot({ path: resolve(SHOTS, `overflow-${viewport.name}.png`) })
     } catch (error) {
       check(`viewport ${viewport.name} bisa dibuka`, false, error instanceof Error ? error.message.split('\n')[0] : String(error))

@@ -15,6 +15,8 @@ import {
 } from '../../lib/backup'
 import { downloadCsv } from '../../lib/csv'
 import { savePosStore } from '../../lib/persistence'
+import { getOnlineDriver } from '../../lib/online'
+import { decodeD1Snapshot,type D1Snapshot } from '../../lib/repo/d1-plan'
 import { describeStorageError, getStorageBackend } from '../../lib/storage'
 import type { OwnerTabProps } from './types'
 import { money } from './ui'
@@ -62,10 +64,20 @@ export function BackupTab({ store, setStore, notify }: OwnerTabProps) {
     setBusy(true)
     setBackupError('')
     try {
-      const record = await createAndStoreBackup(store, 'manual')
+      let verified=store
+      if(import.meta.env.VITE_PRODUCTION_POS==='1'){
+        const driver=getOnlineDriver();if(!driver)throw new Error('Sesi cloud diperlukan untuk backup produksi.')
+        await driver.flush()
+        const response=await fetch('/api/d1/repo',{cache:'no-store',credentials:'same-origin'})
+        if(!response.ok)throw new Error('Data cloud belum dapat diverifikasi.')
+        const snapshot=await response.json() as D1Snapshot
+        const decoded=await decodeD1Snapshot(snapshot);if(!decoded)throw new Error('Outlet belum siap.')
+        verified=decoded
+      }
+      const record = await createAndStoreBackup(verified, 'manual')
       setLatest(record)
       downloadBackup(record)
-      notify('Backup JSON dibuat dan diunduh')
+      notify(import.meta.env.VITE_PRODUCTION_POS==='1'?'Backup cloud terkonfirmasi. File disiapkan; periksa penyimpanan/unduhan perangkat.':'Backup JSON dibuat dan diunduh')
     } catch (error) {
       const message = describeStorageError(error)
       setBackupError(message)
@@ -81,7 +93,7 @@ export function BackupTab({ store, setStore, notify }: OwnerTabProps) {
       const record = await readLatestBackup()
       if (!record) { notify('Belum ada backup tersimpan'); return }
       downloadBackup(record)
-      notify('Backup terakhir diunduh')
+      notify(import.meta.env.VITE_PRODUCTION_POS==='1'?'File backup terakhir disiapkan. Periksa penyimpanan/unduhan perangkat.':'Backup terakhir diunduh')
     } catch (error) {
       const message = describeStorageError(error)
       setBackupError(message)
@@ -101,6 +113,7 @@ export function BackupTab({ store, setStore, notify }: OwnerTabProps) {
   }
 
   const confirmRestore = async () => {
+    if (import.meta.env.VITE_POS_BACKEND === 'd1') { notify('Restore cloud tidak menimpa ledger. Hubungi pengelola untuk pemulihan terverifikasi.'); return }
     if (!pendingRestore) return
     setBusy(true)
     try {
@@ -138,13 +151,14 @@ export function BackupTab({ store, setStore, notify }: OwnerTabProps) {
       <div className="owner-two-col">
         <section className="owner-panel">
           <div className="owner-panel-head">
-            <div><h2>Backup & restore</h2><p className="owner-muted">Backup JSON lengkap berisi katalog, transaksi, pengaturan, dan audit log. Backup harian dibuat otomatis saat aplikasi dibuka.</p></div>
+            <div><h2>Backup & restore</h2><p className="owner-muted">{import.meta.env.VITE_PRODUCTION_POS==='1'?'Backup manual mengambil snapshot cloud terkonfirmasi; simpan salinannya di lokasi privat. Backup harian lokal bukan pengganti backup di luar perangkat.':'Backup JSON lengkap berisi katalog, transaksi, pengaturan, dan audit log. Backup harian dibuat otomatis saat aplikasi dibuka.'}</p></div>
             <span className="owner-stat-icon"><DatabaseBackup size={17} /></span>
           </div>
           <div className="owner-backup-actions">
             <button className="owner-primary" onClick={() => void makeBackup()} disabled={busy}><Download size={15} /> Backup sekarang & unduh</button>
             <button className="owner-ghost" onClick={() => void downloadLatest()} disabled={busy}><Download size={15} /> Unduh backup terakhir</button>
-            <button className="owner-ghost" onClick={() => fileRef.current?.click()} disabled={busy}><Upload size={15} /> Pulihkan backup</button>
+            <button className="owner-ghost" onClick={() => fileRef.current?.click()} disabled={busy || import.meta.env.VITE_POS_BACKEND === 'd1'}><Upload size={15} /> Pulihkan backup</button>
+            {import.meta.env.VITE_POS_BACKEND === 'd1' && <p className="owner-muted">Restore cloud harus direkonsiliasi pengelola; backup tersedia untuk unduhan dan tidak menimpa ledger aktif.</p>}
             <button className="owner-ghost" onClick={exportSalesCsv}><Download size={15} /> CSV penjualan</button>
             <button className="owner-ghost" onClick={exportJournalCsv}><Download size={15} /> CSV jurnal</button>
             <input ref={fileRef} type="file" accept="application/json" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void chooseBackup(file); event.target.value = '' }} />

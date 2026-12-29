@@ -1,0 +1,8 @@
+# Zafian Cloudflare POS release 1.1
+Production frontend and Worker+D1 code; native APK v1.1.1 (versionCode 3) in android-release/. Existing Supabase and legacy Android sources retained for history, not used in production.
+Build web: VITE_POS_BACKEND=d1 VITE_STANDALONE_SESSION=1 VITE_PRODUCTION_POS=1 VITE_SITES_AUTH=0 VERCEL=1 bun run build.
+The tracked wrangler.production.jsonc is deliberately inert with placeholder D1 ID, rate-limit namespace and master export SHA. Set actual values in an ignored operator-local wrangler.deploy.private.jsonc; verify target account/DB/Worker before any migration/deploy. Apply additive standalone/migrations in order; never import sales or synthetic stock into production.
+
+Private APK device enrollment: owner explicitly issues a finite 30-day installation invite for up to 5 enrollments. Hashes only stored server-side; app receives the invitation at private release build time. Persisted first-party device cookie, rolling 30-day idle and 365-day absolute expiry, owner-only list and revoke. Do not share private APKs. Owner web login remains protected; public internet cannot access production data.
+
+Verification commands: node standalone/production-auth-smoke.mjs, node standalone/device-auth-smoke.mjs, node standalone/production-operational-smoke.mjs; build production client then set CHROMIUM_PATH for production-browser-smoke.mjs, device-browser-smoke.mjs and compact-cashier-smoke.mjs. All run synthetic fixtures only. To test personal master export privately, set ACTUAL_MASTER_EXPORT and ACTUAL_MASTER_SHA256 in a private environment; never commit the source export, keys, signed APK or live DB data.

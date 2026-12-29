@@ -32,6 +32,14 @@ export function applyIngredientUsageBulk(
   }
 }
 
+/** Retain historical raw material identity and units (foreign-key cascade risk). */
+export function ingredientHistoryLocked(store:PosStore,id:string):boolean {
+  if (store.stockMovements.some(m=>m.ingredientId===id)) return true
+  const menuIds=new Set(store.menus.filter(m=>m.recipe.some(r=>r.ingredientId===id)).map(m=>m.id))
+  return store.transactions.some(t=>t.items.some(i=>i.recipeSnapshot!==undefined
+    ?i.recipeSnapshot.some(r=>r.ingredientId===id):menuIds.has(i.id)))
+}
+
 /**
  * Hapus bahan dari katalog sekaligus lepaskan dari semua resep menu.
  *
@@ -40,6 +48,7 @@ export function applyIngredientUsageBulk(
  * opname, dan transaksi tetap utuh karena ledger bersifat append-only.
  */
 export function removeIngredient(store: PosStore, ingredient: Ingredient): { store: PosStore; detachedFrom: number } {
+  if (ingredientHistoryLocked(store,ingredient.id)) throw new Error('Bahan memiliki riwayat stok/transaksi; tidak boleh dihapus.')
   let detachedFrom = 0
   const menus = store.menus.map((menu) => {
     if (!menu.recipe.some((line) => line.ingredientId === ingredient.id)) return menu

@@ -23,6 +23,7 @@ type Props = {
   darkMode: boolean
   onToggleTheme: () => void
   initialTab?: OwnerTab
+  isMasterDataset?: boolean
 }
 
 const tabs = [
@@ -36,7 +37,7 @@ const tabs = [
   { id: 'backup' as const, label: 'Backup', icon: DatabaseBackup, title: 'Backup & data', subtitle: 'Unduh data, pulihkan perangkat, dan periksa audit log.' },
 ]
 
-export function OwnerScreen({ store, setStore, onBack, darkMode, onToggleTheme, initialTab = 'ringkasan' }: Props) {
+export function OwnerScreen({ store, setStore, onBack, darkMode, onToggleTheme, initialTab = 'ringkasan', isMasterDataset=false }: Props) {
   const [tab, setTab] = useState<OwnerTab>(initialTab)
   const [message, setMessage] = useState('')
   const activeShift = store.shifts.find((shift) => shift.status === 'open')
@@ -50,13 +51,13 @@ export function OwnerScreen({ store, setStore, onBack, darkMode, onToggleTheme, 
   }
 
   const renderTab = () => {
-    const props = { store, setStore, notify, goTab: setTab }
+    const props = { store, setStore, notify, goTab: setTab, isMasterDataset }
     switch (tab) {
       case 'menu': return <MenuTab {...props} />
       case 'kategori': return <CategoryTab {...props} />
       case 'stok': return <StockTab {...props} />
-      case 'forecast': return <ForecastTab store={store} />
-      case 'laporan': return <ReportsTab store={store} setStore={setStore} notify={notify} />
+      case 'forecast': return <ForecastTab store={store} isMasterDataset={isMasterDataset} />
+      case 'laporan': return <ReportsTab store={store} setStore={setStore} notify={notify} isMasterDataset={isMasterDataset} />
       case 'pengaturan': return <SettingsTab {...props} />
       case 'backup': return <BackupTab {...props} />
       default: return <OverviewTab {...props} />
@@ -84,7 +85,7 @@ export function OwnerScreen({ store, setStore, onBack, darkMode, onToggleTheme, 
             return <button key={item.id} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)} aria-current={tab === item.id ? 'page' : undefined}><Icon size={16} />{item.label}</button>
           })}
           <div className="owner-nav-foot">
-            {activeShift ? <><span className="live-dot" /> Shift aktif • {money(expectedCashForShift(store, activeShift))}</> : <>Shift belum dibuka</>}
+            {activeShift ? <><span className="live-dot" /> Kas sistem shift aktif • {money(expectedCashForShift(store, activeShift))}</> : <>Shift belum dibuka</>}
           </div>
         </nav>
 

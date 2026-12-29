@@ -80,19 +80,42 @@ const variantClass: Record<Variant, string> = {
  * Dialog POS. Semua modal kasir memakai komponen ini supaya nama, peran, dan
  * perilaku keyboard konsisten (sebelumnya sepuluh dialog ditulis terpisah).
  */
-export function Dialog({ eyebrow, heading, label, onClose, variant = 'default', children }: {
+export function Dialog({ eyebrow, heading, label, onClose, variant = 'default', fitVisualViewport=false, children }: {
   eyebrow?: string
   heading?: string
   label?: string
   onClose: () => void
   variant?: Variant
+  fitVisualViewport?: boolean
   children: ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  const backdropRef=useRef<HTMLDivElement>(null)
   useDialogFocus(ref, onClose)
+  useEffect(()=>{
+    if(!fitVisualViewport||!backdropRef.current)return
+    const element=backdropRef.current
+    const viewport=window.visualViewport
+    const resize=()=>{
+      const height=viewport?.height??window.innerHeight
+      element.style.setProperty('--checkout-vv-height',`${Math.max(0,height)}px`)
+      element.style.setProperty('--checkout-vv-top',`${viewport?.offsetTop??0}px`)
+      element.dataset.shortViewport=height<500?'true':'false'
+      element.dataset.tinyViewport=height<270?'true':'false'
+      const focused=document.activeElement
+      if(focused instanceof HTMLElement&&element.contains(focused)&&focused.closest('.checkout-tender-scroll')&&focused.matches('input:not([readonly]),textarea')){
+        window.requestAnimationFrame(()=>focused.scrollIntoView?.({block:'nearest',inline:'nearest'}))
+      }
+    }
+    resize()
+    window.addEventListener('resize',resize)
+    viewport?.addEventListener('resize',resize)
+    viewport?.addEventListener('scroll',resize)
+    return()=>{window.removeEventListener('resize',resize);viewport?.removeEventListener('resize',resize);viewport?.removeEventListener('scroll',resize)}
+  },[fitVisualViewport])
 
   return (
-    <div className="modal-backdrop">
+    <div ref={backdropRef} className={fitVisualViewport?'modal-backdrop checkout-viewport':'modal-backdrop'}>
       <div className={variantClass[variant]} role="dialog" aria-modal="true" aria-label={label ?? heading} ref={ref}>
         <button className="modal-close" onClick={onClose} aria-label="Tutup">
           <X size={20} />

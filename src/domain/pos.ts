@@ -12,6 +12,8 @@ export type CashMovementType = 'in' | 'out'
 
 export type Money = number
 
+export type SaleRecipeLine = { ingredientId: string; qty: number; unitCost: number }
+
 export type CartItem = {
   id: string
   name: string
@@ -20,6 +22,8 @@ export type CartItem = {
   qty: number
   emoji?: string
   imageUrl?: string
+  /** Absent = legacy transaction with unknown historical recipe/cost. */
+  recipeSnapshot?: SaleRecipeLine[]
 }
 
 export type Transaction = {

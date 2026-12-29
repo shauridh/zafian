@@ -24,3 +24,17 @@ dist
 /.claude/
 /agent/
 /skills-lock.json
+
+# Private POS production material must never enter Git.
+.env
+*.apk
+*.aab
+*.p12
+*.pfx
+*.cookies
+*.private
+*.once
+*master-export-actual*.json
+wrangler.deploy.private.jsonc
+/android-release/build/
+**/bootstrap-src/

@@ -1,0 +1,4 @@
+CREATE TABLE owner_device_invites(invite_hash TEXT PRIMARY KEY CHECK(length(invite_hash)=64), owner_id TEXT NOT NULL REFERENCES owner_credentials(id), credential_hash TEXT NOT NULL CHECK(length(credential_hash)=64), expires_at INTEGER NOT NULL, remaining INTEGER NOT NULL CHECK(remaining BETWEEN 0 AND 5));
+CREATE INDEX owner_device_invites_owner ON owner_device_invites(owner_id);
+CREATE TABLE owner_device_sessions(device_id TEXT PRIMARY KEY, session_hash TEXT NOT NULL UNIQUE CHECK(length(session_hash)=64), owner_id TEXT NOT NULL REFERENCES owner_credentials(id), credential_hash TEXT NOT NULL CHECK(length(credential_hash)=64), invite_hash TEXT NOT NULL REFERENCES owner_device_invites(invite_hash), created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, absolute_expires_at INTEGER NOT NULL);
+CREATE INDEX owner_device_sessions_owner ON owner_device_sessions(owner_id, expires_at);

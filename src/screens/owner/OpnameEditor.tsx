@@ -5,6 +5,7 @@ import type { StockMovement } from '../../domain/inventory'
 import { inventoryRows } from '../../domain/inventory'
 import type { PosStore } from '../../domain/pos'
 import { createId } from '../../lib/id'
+import { hasOpeningStock } from '../../lib/master-stock-ui'
 import { ConfirmDialog, Field, Modal, money } from './ui'
 
 type Props = {
@@ -13,15 +14,19 @@ type Props = {
   notify: (message: string) => void
   opname: StockMovement | null
   onClose: () => void
+  isMasterDataset?: boolean
 }
 
 const formatQty = (value: number) => Number.isInteger(value) ? String(value) : value.toFixed(2)
 
-export function OpnameEditor({ store, setStore, notify, opname, onClose }: Props) {
-  const initialIngredientId = opname?.ingredientId ?? store.ingredients[0]?.id ?? ''
+export function OpnameEditor({ store, setStore, notify, opname, onClose, isMasterDataset=false }: Props) {
+  const cloudMode = import.meta.env.VITE_POS_BACKEND === 'd1'
+  const correction = cloudMode && Boolean(opname)
+  const eligible=store.ingredients.filter(item=>!isMasterDataset||hasOpeningStock(store,item.id))
+  const initialIngredientId = opname?.ingredientId ?? eligible[0]?.id ?? ''
   const [ingredientId, setIngredientId] = useState(initialIngredientId)
-  const [counted, setCounted] = useState(opname && typeof opname.countedQty === 'number' ? String(opname.countedQty) : '')
-  const [note, setNote] = useState(opname?.note ?? '')
+  const [counted, setCounted] = useState(!correction && opname && typeof opname.countedQty === 'number' ? String(opname.countedQty) : '')
+  const [note, setNote] = useState(correction ? '' : opname?.note ?? '')
   const [confirmingDelete, setConfirmingDelete] = useState(false)
 
   const rows = inventoryRows(store.ingredients, store.menus, store.transactions, store.stockMovements)
@@ -29,10 +34,10 @@ export function OpnameEditor({ store, setStore, notify, opname, onClose }: Props
   const currentSystem = rows.find((row) => row.ingredientId === ingredientId)?.stock ?? 0
   // Saat mengubah opname lama, pakai snapshot sistem agar selisih tidak berubah
   // hanya karena ada pembelian/penjualan setelah penghitungan.
-  const systemQty = opname ? opname.systemQty ?? 0 : currentSystem
+  const systemQty = opname && !correction ? opname.systemQty ?? 0 : currentSystem
   const unit = ingredient?.unit ?? 'unit'
   // Snapshot biaya saat opname dibuat; edit memakai snapshot lama agar nilai jurnal tidak bergeser.
-  const unitCost = opname?.unitCost ?? ingredient?.costPerUnit ?? 0
+  const unitCost = (!correction ? opname?.unitCost : undefined) ?? ingredient?.costPerUnit ?? 0
   const countedValue = Number(counted)
   const rawDifference = Number.isFinite(countedValue) ? countedValue - systemQty : 0
   const difference = Math.abs(rawDifference) < 0.0001 ? 0 : rawDifference
@@ -41,10 +46,12 @@ export function OpnameEditor({ store, setStore, notify, opname, onClose }: Props
 
   const save = () => {
     if (!ingredient) { notify('Pilih bahan yang dihitung'); return }
-    if (!Number.isFinite(countedValue) || countedValue < 0) { notify('Stok fisik tidak valid'); return }
-    const noteText = note.trim() || 'Opname stok'
+    if(isMasterDataset&&!hasOpeningStock(store,ingredient.id)){notify('Catat saldo awal sebelum opname.');return}
+    if (counted.trim() === '' || !Number.isFinite(countedValue) || countedValue < 0) { notify('Stok fisik tidak valid'); return }
+    if (correction && !note.trim()) { notify('Isi alasan koreksi dan hitung ulang stok fisik.'); return }
+    const noteText = correction ? `Koreksi opname ${opname?.id}: ${note.trim()}` : note.trim() || 'Opname stok'
     const createdAt = new Date().toISOString()
-    if (opname) {
+    if (opname && !correction) {
       setStore((current) => ({
         ...current,
         stockMovements: current.stockMovements.map((movement) => movement.id === opname.id
@@ -77,7 +84,7 @@ export function OpnameEditor({ store, setStore, notify, opname, onClose }: Props
   }
 
   const remove = () => {
-    if (!opname || !ingredient) return
+    if (cloudMode || !opname || !ingredient) return
     setStore((current) => ({
       ...current,
       stockMovements: current.stockMovements.filter((movement) => movement.id !== opname.id),
@@ -88,10 +95,10 @@ export function OpnameEditor({ store, setStore, notify, opname, onClose }: Props
   }
 
   return (
-    <Modal eyebrow={opname ? 'UBAH OPNAME' : 'OPNAME STOK'} title={opname ? 'Ubah hasil hitung' : 'Hitung stok fisik'} onClose={onClose}>
+    <Modal eyebrow={opname ? 'UBAH OPNAME' : 'OPNAME STOK'} title={correction ? 'Hitung ulang • catatan baru' : opname ? 'Ubah hasil hitung' : 'Hitung stok fisik'} onClose={onClose}>
       <Field label="Bahan" hint={opname ? 'Bahan tidak dapat diubah saat mengedit opname.' : 'Pilih bahan yang sedang dihitung.'}>
         <select aria-label="Bahan opname" value={ingredientId} disabled={Boolean(opname)} onChange={(event) => { setIngredientId(event.target.value); setCounted('') }}>
-          {store.ingredients.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.unit})</option>)}
+          {eligible.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.unit})</option>)}
         </select>
       </Field>
 
@@ -99,7 +106,7 @@ export function OpnameEditor({ store, setStore, notify, opname, onClose }: Props
         <div className="opname-stat">
           <span>Stok sistem</span>
           <strong>{formatQty(systemQty)} {unit}</strong>
-          <small>{opname ? 'Snapshot saat opname' : 'Saat ini'}</small>
+          <small>{opname && !correction ? 'Snapshot saat opname' : 'Saat ini'}</small>
         </div>
         <Field label={`Stok fisik (${unit})`}>
           <input aria-label="Stok fisik" type="number" min="0" step="0.01" value={counted} onChange={(event) => setCounted(event.target.value)} autoFocus />
@@ -111,7 +118,7 @@ export function OpnameEditor({ store, setStore, notify, opname, onClose }: Props
         </div>
       </div>
 
-      <Field label="Catatan" hint="Mis. opname akhir shift, bahan rusak, atau koreksi hitung.">
+      <Field label="Catatan" hint={correction ? "Alasan wajib. Catatan lama tetap utuh; hitung fisik saat ini untuk koreksi." : "Mis. opname akhir shift, bahan rusak, atau koreksi hitung."}>
         <input value={note} onChange={(event) => setNote(event.target.value)} placeholder="Opname akhir shift" />
       </Field>
 
@@ -122,10 +129,10 @@ export function OpnameEditor({ store, setStore, notify, opname, onClose }: Props
       </p>
 
       <div className="editor-actions">
-        {opname && <button className="owner-ghost danger" onClick={() => setConfirmingDelete(true)}><Trash2 size={14} /> Hapus opname</button>}
+        {opname && !cloudMode && <button className="owner-ghost danger" onClick={() => setConfirmingDelete(true)}><Trash2 size={14} /> Hapus opname</button>}
         <span className="editor-spacer" />
         <button className="owner-ghost" onClick={onClose}>Batal</button>
-        <button className="owner-primary" onClick={save}>{opname ? 'Simpan perubahan' : 'Simpan opname'}</button>
+        <button className="owner-primary" onClick={save}>{correction ? 'Simpan koreksi baru' : opname ? 'Simpan perubahan' : 'Simpan opname'}</button>
       </div>
 
       {confirmingDelete && opname && ingredient && (

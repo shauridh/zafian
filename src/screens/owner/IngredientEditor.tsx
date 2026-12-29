@@ -4,7 +4,7 @@ import { Calculator, Trash2 } from 'lucide-react'
 import type { Ingredient } from '../../domain/catalog'
 import type { PosStore } from '../../domain/pos'
 import { unitOptionsWithCurrent } from '../../domain/units'
-import { removeIngredient } from '../../lib/catalog-ops'
+import { ingredientHistoryLocked, removeIngredient } from '../../lib/catalog-ops'
 import { createId } from '../../lib/id'
 import { ConfirmDialog, Field, Modal, money } from './ui'
 
@@ -40,6 +40,7 @@ export function IngredientEditor({ store, setStore, notify, ingredient, onClose 
     const cleanName = name.trim()
     if (!cleanName) { notify('Nama bahan wajib diisi'); return }
     if (!unit.trim()) { notify('Satuan pakai wajib diisi'); return }
+    if (ingredient && ingredientHistoryLocked(store,ingredient.id) && unit.trim() !== ingredient.unit) { notify('Satuan bahan dengan riwayat tidak dapat diubah. Buat bahan baru untuk satuan berbeda.'); return }
     if (!Number.isFinite(Number(purchasePrice)) || Number(purchasePrice) < 0) { notify('Harga beli tidak valid'); return }
     if (!Number.isFinite(Number(usage)) || Number(usage) <= 0) { notify('Isi per pembelian harus lebih dari 0'); return }
     const costValue = costPerUnit.trim() === '' ? computed : Number(costPerUnit)
@@ -78,6 +79,7 @@ export function IngredientEditor({ store, setStore, notify, ingredient, onClose 
 
   const remove = () => {
     if (!ingredient) return
+    if (ingredientHistoryLocked(store,ingredient.id)) { notify('Bahan memiliki riwayat stok/transaksi dan tidak boleh dihapus.'); setConfirming(false); return }
     setStore((current) => removeIngredient(current, ingredient).store)
     notify(usedBy.length > 0 ? `${ingredient.name} dihapus • dilepas dari ${usedBy.length} resep` : `${ingredient.name} dihapus`)
     setConfirming(false)

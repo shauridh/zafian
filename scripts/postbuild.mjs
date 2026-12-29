@@ -37,7 +37,7 @@ function buildServiceWorker() {
     .map((file) => `/${relative(CLIENT, file).split(sep).join('/')}`)
   // '/' adalah shell. '/index.html' sengaja tidak di-precache karena hosting produksi
   // me-redirect-nya ke '/', dan respons redirect tidak boleh memenuhi navigasi offline.
-  const precache = ['/', ...urls.filter((url) => url !== '/index.html')]
+  const precache = ['/', ...urls.filter((url) => url !== '/index.html' && url !== '/prepared-master-v8.json')]
   // Versi baru setiap build agar cache lama dibersihkan pada activate.
   const version = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)
   const cacheName = `${CACHE_PREFIX}${version}`
@@ -75,7 +75,7 @@ function isCacheable(request) {
   if (request.method !== 'GET') return false;
   var url = new URL(request.url);
   if (url.origin !== self.location.origin) return false;
-  if (url.pathname.indexOf('/api/') === 0) return false;
+  if (url.pathname.indexOf('/api/') === 0 || url.pathname === '/prepared-master-v8.json') return false;
   return true;
 }
 

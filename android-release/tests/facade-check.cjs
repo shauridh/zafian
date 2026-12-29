@@ -1,0 +1,30 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync(require('node:path').join(__dirname,'../src/com/zafian/pos/PrinterFacade.java'),'utf8').split('"""')[1];
+let count=0;
+async function main(){
+ const sent=[],timers=new Map();let i=0;
+ const native={postMessage(raw){sent.push(JSON.parse(raw));}};
+ const window={SabanaScopedNative:native};window.top=window;
+ vm.runInNewContext(source,{window,Date,Math,Map,JSON,Error,Promise,setTimeout:f=>{timers.set(++i,f);return i;},clearTimeout:key=>timers.delete(key)});
+ const api=window.SabanaPrinter;
+ assert.ok(api);assert.equal(window.SabanaNative,undefined);assert.equal(window.__sabanaScopedResolve,undefined);count++;
+ assert.equal(sent[0].method,'status');count++;
+ const reply=(id,payload)=>native.onmessage({data:JSON.stringify({id,payload:JSON.stringify(payload)})});
+ reply(sent[0].id,{connected:false,deviceName:'RPP02N',transport:'classic'});
+ assert.equal(api.getStatus().deviceName,'RPP02N');assert.equal(api.getStatus().connected,false);count++;
+ const pair=api.pair();const p=sent.at(-1);assert.equal(p.method,'pair');reply(p.id,{ok:true,connected:true,deviceName:'RPP02N',transport:'classic'});
+ const paired=await pair;assert.equal(paired.deviceName,'RPP02N');assert.equal(api.getStatus().connected,true);count++;
+ const print=api.sendReceipt({payloads:['G0A=','G0A='],copies:2});const req=sent.at(-1);assert.equal(req.method,'print');assert.deepEqual(JSON.parse(req.payload),{payloads:['G0A=','G0A='],copies:2});count++;
+ reply(req.id,{ok:true,result:'SENT',connected:false,deviceName:'RPP02N',transport:'classic'});await print;assert.equal(api.getStatus().connected,false);assert.equal(api.getStatus().deviceName,'RPP02N');count++;
+ const bad=api.sendReceipt({payloads:['G0A='],copies:1});reply(sent.at(-1).id,{});await assert.rejects(bad,/tidak pasti/);count++;
+ const contradictory=api.sendReceipt({payloads:['G0A='],copies:1});reply(sent.at(-1).id,{ok:true,result:'UNKNOWN'});await assert.rejects(contradictory,/tidak pasti/);count++;
+ const partial=api.sendReceipt({payloads:['G0A='],copies:1});reply(sent.at(-1).id,{ok:false,result:'UNKNOWN',error:'Hasil cetak tidak pasti'});await assert.rejects(partial,/tidak pasti/);count++;
+ const timeout=api.sendReceipt({payloads:['G0A='],copies:1});const id=sent.at(-1).id,prior=sent.length;[...timers.values()].at(-1)();await assert.rejects(timeout,/struk yang sama/);assert.equal(sent.length,prior);count++;
+ reply(id,{ok:true,result:'SENT'});assert.equal(sent.length,prior);count++;
+ const nested={SabanaScopedNative:native,top:{}};vm.runInNewContext(source,{window:nested});assert.equal(nested.SabanaPrinter,undefined);count++;
+ const missing={};missing.top=missing;vm.runInNewContext(source,{window:missing});assert.equal(missing.SabanaPrinter,undefined);count++;
+ const reconnect=api.reconnect('RPP02N');assert.equal(sent.at(-1).method,'reconnect');reply(sent.at(-1).id,{ok:true,connected:true,deviceName:'RPP02N',transport:'classic'});await reconnect;count++;
+ const disconnect=api.disconnect();assert.equal(sent.at(-1).method,'disconnect');reply(sent.at(-1).id,{ok:true,connected:false,deviceName:'RPP02N',transport:'classic'});await disconnect;count++;
+ console.log('PASS '+count+' V11 direct scoped native façade, exact payload, status/ack/reprint ambiguity, frame isolation checks');
+}
+main().catch(err=>{console.error(err);process.exitCode=1});

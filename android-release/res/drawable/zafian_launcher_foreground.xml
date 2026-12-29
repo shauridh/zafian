@@ -1,0 +1,5 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Central safe-zone: a clean receipt with an angular Z, designed for circular or squircle masks. -->
+    <path android:fillColor="#FFF5E8" android:pathData="M32,29 Q32,26 35,26 L73,26 Q76,26 76,29 L76,80 L68,75 L61,80 L54,75 L47,80 L40,75 L32,80 Z"/>
+    <path android:fillColor="#A9291F" android:pathData="M40,36 L68,36 L68,42 L49,64 L68,64 L68,71 L40,71 L40,65 L59,43 L40,43 Z"/>
+</vector>

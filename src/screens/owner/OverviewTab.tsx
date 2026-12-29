@@ -1,11 +1,12 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
-  ArrowDownRight, ArrowRight, ArrowUpRight, Banknote, BarChart3, Boxes, Clock3, CreditCard,
-  PackageSearch, Plus, Printer, ReceiptText, TrendingUp, UtensilsCrossed, Wallet,
+  ArrowRight, Boxes, Clock3, Plus, Printer,
 } from 'lucide-react'
 
-import { buildOverviewSummary, dateInputValue, resolvePeriod, type HourPoint, type PaymentSlice, type SummaryPeriod } from '../../domain/analytics'
-import { inventoryRows, inventoryValue, topSellingMenus, usageFromTransactions } from '../../domain/inventory'
+import type { HourPoint, PaymentSlice, SummaryPeriod } from '../../domain/analytics'
+import { buildOwnerDashboard, resolveDashboardPeriod, wibDateInputValue } from '../../domain/owner-dashboard'
+import { topSellingMenus } from '../../domain/inventory'
+import { hasOpeningStock } from '../../lib/master-stock-ui'
 import type { OwnerTabProps } from './types'
 import { money } from './ui'
 
@@ -19,23 +20,21 @@ const periodOptions: { id: SummaryPeriod; label: string }[] = [
 
 const percent = (value: number) => `${value.toLocaleString('id-ID', { maximumFractionDigits: 1 })}%`
 
-type OverviewStat = { label: string; value: string; hint: string; icon: ReactNode; delta?: number | null }
-
-function DeltaNote({ value }: { value: number | null }) {
-  if (value === null) return <small className="owner-stat-delta flat">Baru di periode ini</small>
-  const positive = value >= 0
-  return (
-    <small className={positive ? 'owner-stat-delta up' : 'owner-stat-delta down'}>
-      {positive ? <ArrowUpRight size={11} /> : <ArrowDownRight size={11} />}
-      {percent(Math.abs(value))} vs periode sebelumnya
-    </small>
-  )
+const amount = (value: number | null | undefined) => value == null ? '—' : value < 0 ? `−${money(-value)}` : money(value)
+const signed = (value: number | null | undefined) => value == null ? '—' : value > 0 ? `+${money(value)}` : amount(value)
+const dateLabel = (value: string) => new Date(`${value}T12:00:00+07:00`).toLocaleDateString('id-ID', {day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Jakarta'})
+const qty = (value:number) => value.toLocaleString('id-ID',{maximumFractionDigits:2})
+function Metric({label,value,hint,kind}:{label:string;value:string;hint:string;kind?:string}) {
+  return <article className={`dashboard-metric ${kind??''}`}><span>{label}</span><strong>{value}</strong><small>{hint}</small></article>
+}
+function Empty({children}:{children:string}) {
+  return <div className="dashboard-empty" role="status">{children}</div>
 }
 
-function TrendChart({ points }: { points: ReturnType<typeof buildOverviewSummary>['trend'] }) {
-  const width = 720
-  const height = 224
-  const left = 46
+function TrendChart({ points }: { points: ReturnType<typeof buildOwnerDashboard>['trend'] }) {
+  const width = 380
+  const height = 194
+  const left = 62
   const right = 10
   const top = 18
   const bottom = 30
@@ -52,8 +51,9 @@ function TrendChart({ points }: { points: ReturnType<typeof buildOverviewSummary
   const areaPath = coords.length > 0
     ? `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${baseY} L ${coords[0].x.toFixed(1)} ${baseY} Z`
     : ''
-  const labelEvery = Math.max(1, Math.ceil(points.length / 7))
+  const labelEvery = Math.max(1, Math.ceil(points.length / 5))
   const total = points.reduce((sum, point) => sum + point.revenue, 0)
+  if(total<=0) return <Empty>Belum ada penjualan lunas pada periode ini.</Empty>
 
   return (
     <svg
@@ -66,7 +66,7 @@ function TrendChart({ points }: { points: ReturnType<typeof buildOverviewSummary
         const y = top + plotHeight * factor
         return <line key={factor} x1={left} x2={width - right} y1={y} y2={y} className="owner-trend-grid" />
       })}
-      <text x={left - 6} y={top + 4} textAnchor="end" className="owner-trend-axis">{money(maxRevenue)}</text>
+      <text x={left - 6} y={top + 4} textAnchor="end" className="owner-trend-axis">{`Rp${maxRevenue.toLocaleString('id-ID',{notation:'compact',maximumFractionDigits:1})}`}</text>
       <text x={left - 6} y={baseY + 3} textAnchor="end" className="owner-trend-axis">Rp0</text>
       {areaPath && <path d={areaPath} className="owner-trend-area" />}
       {linePath && <path d={linePath} className="owner-trend-line" />}
@@ -85,6 +85,7 @@ function TrendChart({ points }: { points: ReturnType<typeof buildOverviewSummary
 }
 
 function PaymentDonut({ slices, total }: { slices: PaymentSlice[]; total: number }) {
+  if(total<=0) return <Empty>Belum ada pembayaran lunas pada periode ini.</Empty>
   const value = (key: PaymentSlice['key']) => slices.find((slice) => slice.key === key)?.value ?? 0
   const cash = value('cash')
   const qris = value('qris')
@@ -103,7 +104,7 @@ function PaymentDonut({ slices, total }: { slices: PaymentSlice[]; total: number
         </div>
       </div>
       <div className="owner-payment-legend">
-        {slices.map((slice) => (
+        {slices.filter(slice=>slice.key!=='unpaid').map((slice) => (
           <div className="owner-payment-legend-row" key={slice.key}>
             <span className={`owner-pay-dot ${slice.key}`} />
             <div><strong>{slice.label}</strong><small>{money(slice.value)} • {percent(slice.share)}</small></div>
@@ -115,6 +116,7 @@ function PaymentDonut({ slices, total }: { slices: PaymentSlice[]; total: number
 }
 
 function HourChart({ hours, peakHour }: { hours: HourPoint[]; peakHour: HourPoint | null }) {
+  if(!peakHour) return <Empty>Belum ada pola jam berdasarkan penjualan lunas.</Empty>
   const maxRevenue = Math.max(1, ...hours.map((hour) => hour.revenue))
   return (
     <>
@@ -126,7 +128,7 @@ function HourChart({ hours, peakHour }: { hours: HourPoint[]; peakHour: HourPoin
           <div className="owner-hour-col" key={hour.hour}>
             <i
               className={hour.revenue > 0 ? 'owner-hour-bar has-value' : 'owner-hour-bar'}
-              style={{ height: `${hour.revenue > 0 ? Math.max(5, (hour.revenue / maxRevenue) * 100) : 2}%` }}
+              style={{ height: `${hour.revenue > 0 ? Math.max(5, (hour.revenue / maxRevenue) * 100) : 0}%` }}
               title={`${hour.label} • ${money(hour.revenue)} • ${hour.transactions} transaksi`}
             />
             <span>{hour.hour % 6 === 0 ? String(hour.hour).padStart(2, '0') : ''}</span>
@@ -153,173 +155,119 @@ function BarList({ rows }: { rows: { key: string; label: string; value: number; 
   )
 }
 
-export function OverviewTab({ store, goTab }: OwnerTabProps) {
+export function OverviewTab({ store, goTab, isMasterDataset=false }: OwnerTabProps) {
+  const [now,setNow]=useState(()=>new Date())
   const [period, setPeriod] = useState<SummaryPeriod>('today')
-  const [customStart, setCustomStart] = useState(() => dateInputValue(new Date(Date.now() - 29 * 24 * 60 * 60 * 1000)))
-  const [customEnd, setCustomEnd] = useState(() => dateInputValue(new Date()))
-
-  const summary = useMemo(
-    () => buildOverviewSummary(store, resolvePeriod(period, new Date(), customStart, customEnd)),
-    [store, period, customStart, customEnd],
-  )
-  const { metrics } = summary
-  const selectedPeriod = periodOptions.find((option) => option.id === period)?.label ?? 'Hari ini'
-  const rangeTransactions = useMemo(
-    () => store.transactions.filter((transaction) => transaction.status === 'completed' && new Date(transaction.createdAt).getTime() >= summary.range.start.getTime() && new Date(transaction.createdAt).getTime() <= summary.range.end.getTime()),
-    [store.transactions, summary.range.start, summary.range.end],
-  )
-  const topToday = topSellingMenus(rangeTransactions, 5)
-  const rows = useMemo(() => inventoryRows(store.ingredients, store.menus, store.transactions, store.stockMovements), [store])
-  const lowStock = rows.filter((row) => row.stock < row.minStock)
-  const usage = useMemo(() => usageFromTransactions(store.transactions, store.menus), [store.transactions, store.menus])
-  const stockValue = inventoryValue(store.ingredients, store.stockMovements, usage)
-  const activeMenus = store.menus.filter((menu) => menu.active).length
-
-  const stats: OverviewStat[] = [
-    { label: 'Penjualan', value: money(metrics.revenue), hint: `${metrics.transactions} transaksi • ${metrics.items} item`, icon: <Banknote size={18} />, delta: metrics.revenueDelta },
-    { label: 'Laba kotor', value: money(metrics.grossProfit), hint: `Margin ${percent(metrics.grossMargin)} • HPP ${money(metrics.cogs)}`, icon: <TrendingUp size={18} /> },
-    { label: 'Laba bersih', value: money(metrics.netProfit), hint: `Beban ${money(metrics.expenses)} • selisih stok ${money(metrics.inventoryAdjustment)}`, icon: <Wallet size={18} /> },
-    { label: 'Transaksi', value: String(metrics.transactions), hint: `Rata-rata ${money(metrics.averageTicket)}`, icon: <ReceiptText size={18} />, delta: metrics.transactionDelta },
-    { label: 'Rata-rata transaksi', value: money(metrics.averageTicket), hint: `${money(metrics.averageDailyRevenue)} per hari`, icon: <BarChart3 size={18} /> },
-    { label: 'Item terjual', value: String(metrics.items), hint: `${(metrics.items / Math.max(1, metrics.transactions)).toLocaleString('id-ID', { maximumFractionDigits: 1 })} item per transaksi`, icon: <UtensilsCrossed size={18} /> },
-    { label: 'Kas diterima', value: money(metrics.received), hint: `Cash ${money(metrics.cashReceived)} • QRIS ${money(metrics.qrisReceived)}`, icon: <CreditCard size={18} /> },
-    { label: 'Belum terbayar', value: money(metrics.unpaid), hint: `${metrics.expenseCount} biaya tercatat • nilai stok ${money(stockValue)}`, icon: <PackageSearch size={18} /> },
-  ]
-
+  const [customStart, setCustomStart] = useState(() => wibDateInputValue(new Date(Date.now() - 29*86400000)))
+  const [customEnd, setCustomEnd] = useState(() => wibDateInputValue(new Date()))
+  useEffect(()=>{const timer=window.setInterval(()=>setNow(new Date()),60000);return()=>window.clearInterval(timer)},[])
+  const range=useMemo(()=>resolveDashboardPeriod(period,now,customStart,customEnd),[period,now,customStart,customEnd])
+  const summary=useMemo(()=>buildOwnerDashboard(store,range),[store,range])
+  const {metrics:m,cashVariance}=summary
+  const lowStock=isMasterDataset?summary.lowStock.filter(row=>hasOpeningStock(store,row.ingredientId)):summary.lowStock
+  const unknownOpening=isMasterDataset?store.ingredients.filter(item=>!hasOpeningStock(store,item.id)).length:0
+  const countedIngredients=store.ingredients.length-unknownOpening
+  const today=wibDateInputValue(now)
+  const periodLabel=range.startDate===range.endDate?dateLabel(range.startDate):`${dateLabel(range.startDate)} – ${dateLabel(range.endDate)}`
+  const selectedPeriod=periodOptions.find(option=>option.id===range.preset)?.label??'Hari ini'
+  const top=topSellingMenus(summary.paidTransactions,5)
+  const activeMenus=store.menus.filter(menu=>menu.active).length
+  const hasSales=m.transactions>0
+  const hasOperatingData=hasSales||m.expenseCount>0||(m.inventoryAdjustment!=null&&m.inventoryAdjustment!==0)
+  const noSalesHint='Belum ada transaksi lunas'
+  const hppHint=!hasSales?noSalesHint:m.hppComplete?'Snapshot resep saat transaksi':`${money(m.knownHpp)} terverifikasi • ${m.hppMissingCount} transaksi belum lengkap`
+  const grossHint=!hasSales?noSalesHint:m.grossProfit==null?'Perlu HPP historis lengkap':m.grossMargin==null?'Omzet lunas dikurangi HPP':`Margin ${percent(m.grossMargin)}`
+  const unplaced=summary.unplacedRecords
+  const hasUnplacedFinancial=unplaced.sales+unplaced.expenses+unplaced.opnames>0
+  const netResult=hasUnplacedFinancial?null:m.netOperationalProfit
+  const netHint=hasUnplacedFinancial?'Ada catatan tanpa tanggal valid':netResult==null?'HPP/biaya/selisih opname belum lengkap':'Omzet lunas − HPP − biaya ± selisih opname'
+  const cashResult=unplaced.closedShifts>0?null:cashVariance.difference
+  const cashHint=unplaced.closedShifts>0?'Ada shift tutup tanpa tanggal valid':cashVariance.closedCount===0?'Belum ada shift tutup dalam periode':cashResult==null?`${cashVariance.countedCount}/${cashVariance.closedCount} shift dapat direkonsiliasi`:`${cashVariance.countedCount} shift dihitung • menurut catatan saat ini`
   return (
-    <>
-      <section className="owner-period-bar">
-        <div className="owner-period-copy">
-          <span className="eyebrow">PERIODE RINGKASAN</span>
-          <strong>{selectedPeriod}</strong>
-          <small>{summary.range.label} • pembanding {summary.previous.label}</small>
-        </div>
+    <div className="owner-dashboard">
+      <section className="owner-period-bar dashboard-period">
+        <div className="owner-period-copy"><span className="dashboard-date">Hari ini, {dateLabel(today)} WIB</span><strong>{selectedPeriod}</strong><small>{periodLabel} • WIB (UTC+7)</small></div>
         <div className="owner-period-tabs" role="group" aria-label="Filter periode ringkasan">
-          {periodOptions.map((option) => (
-            <button
-              key={option.id}
-              className={period === option.id ? 'owner-period-tab active' : 'owner-period-tab'}
-              aria-pressed={period === option.id}
-              aria-label={`Periode ${option.label}`}
-              onClick={() => setPeriod(option.id)}
-            >
-              {option.label}
-            </button>
-          ))}
+          {periodOptions.map(option=><button key={option.id} className={period===option.id?'owner-period-tab active':'owner-period-tab'} aria-pressed={period===option.id} aria-label={`Periode ${option.label}`} onClick={()=>setPeriod(option.id)}>{option.label}</button>)}
         </div>
-        {period === 'custom' && (
-          <div className="owner-period-custom">
-            <label>Dari <input type="date" aria-label="Tanggal mulai ringkasan" value={customStart} max={customEnd} onChange={(event) => setCustomStart(event.target.value)} /></label>
-            <label>Sampai <input type="date" aria-label="Tanggal akhir ringkasan" value={customEnd} min={customStart} onChange={(event) => setCustomEnd(event.target.value)} /></label>
-          </div>
-        )}
+        {period==='custom'&&<div className="owner-period-custom">
+          <label>Dari <input type="date" aria-label="Tanggal mulai ringkasan" value={customStart} max={customEnd||today} onChange={event=>setCustomStart(event.target.value)}/></label>
+          <label>Sampai <input type="date" aria-label="Tanggal akhir ringkasan" value={customEnd} min={customStart} max={today} onChange={event=>setCustomEnd(event.target.value)}/></label>
+        </div>}
+        {period==='custom'&&range.preset!=='custom'&&<p className="dashboard-notice" role="status">Rentang kustom belum lengkap. Menampilkan tujuh hari terakhir sampai kedua tanggal valid.</p>}
       </section>
 
-      <section className="owner-stats">
-        {stats.map((stat) => (
-          <article className="owner-stat" key={stat.label}>
-            <span className="owner-stat-icon">{stat.icon}</span>
-            <div>
-              <span>{stat.label}</span>
-              <strong>{stat.value}</strong>
-              <small>{stat.hint}</small>
-              {stat.delta !== undefined && <DeltaNote value={stat.delta} />}
-            </div>
-          </article>
-        ))}
+      <section className="owner-stats dashboard-stats" aria-label="Ringkasan omzet dan laba">
+        <article className="dashboard-hero" data-metric="paid-revenue">
+          <div className="dashboard-hero-main"><span>Omzet lunas</span><strong>{amount(m.netSales)}</strong><small>{hasSales?`${m.transactions} transaksi lunas · ${m.items} item terjual`:'Belum ada transaksi lunas pada periode ini.'}</small>
+            {hasSales&&<small className="dashboard-comparison">{m.revenueDelta==null?'Belum ada pembanding omzet yang valid':`${m.revenueDelta>=0?'+':''}${percent(m.revenueDelta)} vs periode sebelumnya`}</small>}
+          </div>
+          <div className="dashboard-tender"><div><span>Tunai</span><b>{amount(m.cashReceived)}</b></div><div><span>QRIS lunas</span><b>{amount(m.qrisReceived)}</b></div></div>
+          <small className="dashboard-scope">Hanya transaksi selesai yang lunas menurut catatan, termasuk QRIS yang dikonfirmasi manual. Pesanan belum dibayar dan transaksi dibatalkan tidak masuk omzet. Laba operasional mengikuti cakupan omzet lunas, bukan laba rugi akrual.</small>
+        </article>
+        <Metric label="HPP terverifikasi" value={hasSales?amount(m.hpp):'—'} hint={hppHint} kind={hasSales&&!m.hppComplete?'dashboard-missing':''}/>
+        <Metric label="Laba kotor" value={hasSales?amount(m.grossProfit):'—'} hint={grossHint}/>
+        <Metric label="Biaya tercatat" value={amount(m.expenses)} hint={m.expenses==null?`${m.expenseMissingCount} catatan biaya tidak valid`:`${m.expenseCount} catatan biaya periode ini`}/>
+        <Metric label="Laba bersih operasional" value={hasOperatingData?amount(netResult):'—'} hint={hasOperatingData||hasUnplacedFinancial?netHint:'Belum ada penjualan atau biaya tercatat'}/>
+        {!m.hppComplete&&hasSales&&<p className="dashboard-notice" role="status">HPP belum lengkap. Laba kotor dan laba bersih tidak ditampilkan sampai biaya historis dapat dihitung tanpa estimasi harga sekarang.</p>}
+        {Object.values(unplaced).some(count=>count>0)&&<p className="dashboard-notice" role="status">Catatan tanpa tanggal valid tidak dimasukkan ke periode: {unplaced.sales} penjualan, {unplaced.expenses} biaya, {unplaced.opnames} opname, {unplaced.closedShifts} shift tutup.</p>}
+      </section>
+
+      <section className="dashboard-ops" aria-label="Tindak lanjut outlet">
+        <article className="owner-panel dashboard-operation">
+          <div className="dashboard-operation-head"><div><h2>Belum lunas</h2><p className="owner-muted">Di luar omzet lunas periode ini</p></div></div>
+          <strong className="dashboard-operation-value">{amount(m.unpaidOutstanding)}</strong>
+          <p>{m.unpaidCount} transaksi belum lunas / kurang bayar.</p>
+          {m.unconfirmedQrisCount>0&&<p className="dashboard-alert-text">{m.unconfirmedQrisCount} QRIS ({amount(m.unconfirmedQrisAmount)}) belum memiliki catatan konfirmasi manual; tidak diasumsikan lunas.</p>}
+          {m.invalidCount>0&&<p className="dashboard-alert-text">{m.invalidCount} transaksi tidak dapat divalidasi.</p>}
+          {m.voidCount+m.refundCount>0&&<p className="owner-muted">{m.voidCount} void · {m.refundCount} refund dikecualikan.</p>}
+        </article>
+        <article className="owner-panel dashboard-operation">
+          <div className="dashboard-operation-head"><div><h2>Selisih kas</h2><p className="owner-muted">Shift ditutup dalam periode</p></div></div>
+          <strong className={`dashboard-operation-value ${cashResult!=null&&cashResult!==0?'dashboard-alert-text':''}`}>{signed(cashResult)}</strong>
+          <p>{cashHint}</p>
+          {(cashVariance.missingCount>0||unplaced.closedShifts>0)&&<p className="owner-muted">Belum lengkap: {cashVariance.countedCount>0?`subtotal dari shift yang bisa diperiksa ${signed(cashVariance.knownDifference)}.`:'belum ada penghitungan kas valid.'}</p>}
+          {cashVariance.countedCount>0&&<div className="dashboard-reconcile"><span>Kurang {amount(cashVariance.shortage)}</span><span>Lebih {amount(cashVariance.surplus)}</span></div>}
+          <p className="owner-muted">Shift aktif tidak dianggap sudah dihitung.</p>
+        </article>
+        <article className="owner-panel dashboard-operation dashboard-stock">
+          <div className="dashboard-operation-head"><div><h2>Stok di bawah minimum</h2><p className="owner-muted">Kondisi stok sekarang, bukan historis periode</p></div><button className="owner-ghost" onClick={()=>goTab('stok')}>Buka stok</button></div>
+          <strong className="dashboard-operation-value">{isMasterDataset&&countedIngredients===0?'—':`${lowStock.length} bahan`}</strong>
+          {store.ingredients.length===0?<Empty>Belum ada bahan baku terdaftar.</Empty>:isMasterDataset&&countedIngredients===0?<p>Saldo awal belum dihitung. Belum dapat menilai stok minimum.</p>:lowStock.length===0?<p>{summary.stockInvalidCount>0||summary.stockUnresolvedUsageCount>0?'Belum dapat memastikan seluruh stok berada di atas minimum.':summary.stockLegacyUsageCount>0?'Belum ada peringatan dari stok sistem; periksa stok fisik.':isMasterDataset&&unknownOpening>0?'Bahan yang sudah dihitung tidak di bawah minimum.':'Bahan yang tercatat tidak di bawah batas minimum.'}</p>:<div className="dashboard-stock-list">{lowStock.slice(0,6).map(row=><div key={row.ingredientId}><div><strong>{row.name}</strong><span>Stok {qty(row.stock)} · min {qty(row.minStock)} {row.unit}</span></div><b>{qty(Math.max(0,row.minStock-row.stock))} {row.unit}</b></div>)}</div>}
+          {unknownOpening>0&&<p className="dashboard-notice">{unknownOpening} bahan belum punya saldo awal fisik. Tidak dihitung sebagai stok nol atau kekurangan.</p>}
+          {lowStock.length>6&&<small className="owner-muted">+{lowStock.length-6} bahan lain, lihat Bahan & stok.</small>}
+          {summary.stockLegacyUsageCount>0&&<p className="dashboard-notice">Stok teoretis mengandung estimasi pemakaian dari {summary.stockLegacyUsageCount} transaksi tanpa snapshot resep. Periksa stok fisik.</p>}
+          {summary.stockInvalidCount>0&&<p className="dashboard-notice">{summary.stockInvalidCount} bahan tidak memiliki stok atau batas minimum yang valid; belum dapat diperiksa.</p>}
+          {summary.stockUnresolvedUsageCount>0&&<p className="dashboard-notice">{summary.stockUnresolvedUsageCount} pemakaian historis belum memiliki resep yang bisa ditelusuri; stok perlu diverifikasi fisik.</p>}
+        </article>
       </section>
 
       <section className="owner-insight-grid">
         <article className="owner-panel owner-trend-panel">
-          <div className="owner-panel-head">
-            <div><h2>Tren penjualan</h2><p className="owner-muted">{summary.range.label} • total {money(metrics.revenue)}</p></div>
-            <span className={metrics.revenueDelta !== null && metrics.revenueDelta < 0 ? 'owner-pill danger' : 'owner-pill ok'}>
-              {metrics.revenueDelta === null ? 'PERIODE BARU' : `${metrics.revenueDelta >= 0 ? '+' : ''}${percent(metrics.revenueDelta)}`}
-            </span>
-          </div>
-          <div className="owner-chart-kpis">
-            <div><span>Penjualan</span><b>{money(metrics.revenue)}</b></div>
-            <div><span>Rata-rata / hari</span><b>{money(metrics.averageDailyRevenue)}</b></div>
-            <div><span>Transaksi</span><b>{metrics.transactions}</b></div>
-          </div>
-          <TrendChart points={summary.trend} />
+          <div className="owner-panel-head"><div><h2>Tren penjualan lunas</h2><p className="owner-muted">{periodLabel} • total {amount(m.netSales)}</p></div></div>
+          {hasSales&&<div className="owner-chart-kpis"><div><span>Rata-rata / hari</span><b>{amount(m.averageDailyRevenue)}</b></div><div><span>Rata-rata transaksi</span><b>{amount(m.averageTicket)}</b></div><div><span>Transaksi lunas</span><b>{m.transactions}</b></div></div>}
+          <TrendChart points={summary.trend}/>
         </article>
-
         <article className="owner-panel owner-payment-panel">
-          <div className="owner-panel-head">
-            <div><h2>Komposisi pembayaran</h2><p className="owner-muted">Penerimaan aktual pada periode ini.</p></div>
-          </div>
-          <PaymentDonut slices={summary.payments} total={metrics.revenue} />
+          <div className="owner-panel-head"><div><h2>Komposisi pembayaran</h2><p className="owner-muted">Hanya nominal transaksi lunas.</p></div></div>
+          <PaymentDonut slices={summary.payments} total={m.netSales}/>
         </article>
       </section>
-
-      <section className="owner-quick">
-        <button onClick={() => goTab('menu')}><span className="owner-quick-icon"><Plus size={17} /></span><div><strong>Menu baru</strong><small>Tambah menu, foto, dan resep</small></div><ArrowRight size={16} /></button>
-        <button onClick={() => goTab('stok')}><span className="owner-quick-icon"><Boxes size={17} /></span><div><strong>Catat pembelian</strong><small>Beberapa bahan sekaligus</small></div><ArrowRight size={16} /></button>
-        <button onClick={() => goTab('pengaturan')}><span className="owner-quick-icon"><Printer size={17} /></span><div><strong>Atur printer</strong><small>Kertas 58/80 mm & cetak otomatis</small></div><ArrowRight size={16} /></button>
+      <section className="owner-quick" aria-label="Aksi cepat pemilik">
+        <button onClick={()=>goTab('menu')}><span className="owner-quick-icon"><Plus size={17}/></span><div><strong>Menu baru</strong><small>Tambah menu, foto, dan resep</small></div><ArrowRight size={16}/></button>
+        <button onClick={()=>goTab('stok')}><span className="owner-quick-icon"><Boxes size={17}/></span><div><strong>Catat pembelian</strong><small>Beberapa bahan sekaligus</small></div><ArrowRight size={16}/></button>
+        <button onClick={()=>goTab('pengaturan')}><span className="owner-quick-icon"><Printer size={17}/></span><div><strong>Atur printer</strong><small>Kertas 58/80 mm & cetak otomatis</small></div><ArrowRight size={16}/></button>
       </section>
-
       <div className="owner-two-col">
-        <section className="owner-panel">
-          <div className="owner-panel-head">
-            <div><h2>Menu terlaris</h2><p className="owner-muted">{activeMenus} menu aktif dari {store.menus.length} menu.</p></div>
-            <button className="owner-link" onClick={() => goTab('laporan')}>Lihat laporan <ArrowRight size={14} /></button>
-          </div>
-          {topToday.length === 0 ? <p className="owner-muted">Belum ada penjualan pada periode ini.</p> : (
-            <div className="owner-rank-list">
-              {topToday.map((item, index) => (
-                <div className="owner-rank-row" key={item.id}>
-                  <span className="owner-rank">{index + 1}</span>
-                  <div><strong>{item.name}</strong><small>{item.qty} porsi terjual</small></div>
-                  <b>{money(item.revenue)}</b>
-                </div>
-              ))}
-            </div>
-          )}
+        <section className="owner-panel"><div className="owner-panel-head"><div><h2>Menu terlaris</h2><p className="owner-muted">Berdasarkan item transaksi lunas • {activeMenus} menu aktif.</p></div><button className="owner-link" onClick={()=>goTab('laporan')}>Lihat laporan</button></div>
+          {top.length===0?<Empty>Belum ada penjualan lunas pada periode ini.</Empty>:<div className="owner-rank-list">{top.map((item,index)=><div className="owner-rank-row" key={item.id}><span className="owner-rank">{index+1}</span><div><strong>{item.name}</strong><small>{item.qty} porsi terjual</small></div><b>{money(item.revenue)}</b></div>)}</div>}
         </section>
-
-        <section className="owner-panel">
-          <div className="owner-panel-head">
-            <div><h2>Kanal pesanan</h2><p className="owner-muted">Kontribusi penjualan per tipe pesanan.</p></div>
-          </div>
-          <BarList rows={summary.channels.map((channel) => ({ key: channel.key, label: channel.label, value: channel.revenue, meta: `${percent(channel.share)} • ${channel.transactions} transaksi` }))} />
-        </section>
+        <section className="owner-panel"><div className="owner-panel-head"><div><h2>Kanal pesanan</h2><p className="owner-muted">Kontribusi penjualan lunas per tipe.</p></div></div><BarList rows={summary.channels.map(channel=>({key:channel.key,label:channel.label,value:channel.revenue,meta:`${percent(channel.share)} • ${channel.transactions} transaksi`}))}/></section>
       </div>
-
       <div className="owner-two-col">
-        <section className="owner-panel">
-          <div className="owner-panel-head">
-            <div><h2>Kategori teratas</h2><p className="owner-muted">Kategori dengan kontribusi penjualan terbesar.</p></div>
-          </div>
-          <BarList rows={summary.categories.slice(0, 6).map((category) => ({ key: category.key, label: category.label, value: category.revenue, meta: `${percent(category.share)} • ${category.items} item` }))} />
-        </section>
-
-        <section className="owner-panel">
-          <div className="owner-panel-head">
-            <div><h2>Pola jam pesanan</h2><p className="owner-muted">Distribusi transaksi sepanjang hari.</p></div>
-            <span className="owner-pill"><Clock3 size={11} /> 24 jam</span>
-          </div>
-          <HourChart hours={summary.hours} peakHour={summary.peakHour} />
-        </section>
+        <section className="owner-panel"><div className="owner-panel-head"><div><h2>Kategori teratas</h2><p className="owner-muted">Kontribusi penjualan lunas per kategori.</p></div></div><BarList rows={summary.categories.slice(0,6).map(category=>({key:category.key,label:category.label,value:category.revenue,meta:`${percent(category.share)} • ${category.items} item`}))}/></section>
+        <section className="owner-panel"><div className="owner-panel-head"><div><h2>Pola jam pesanan</h2><p className="owner-muted">Distribusi transaksi lunas sepanjang hari WIB.</p></div><span className="owner-pill"><Clock3 size={11}/> 24 jam</span></div><HourChart hours={summary.hours} peakHour={summary.peakHour}/></section>
       </div>
-
-      <section className="owner-panel">
-        <div className="owner-panel-head">
-          <div><h2>Bahan perlu dibeli</h2><p className="owner-muted">Stok di bawah batas minimum. Nilai persediaan saat ini {money(stockValue)}.</p></div>
-          <button className="owner-link" onClick={() => goTab('stok')}>Buka stok <ArrowRight size={14} /></button>
-        </div>
-        {lowStock.length === 0 ? <p className="owner-muted">Semua stok aman.</p> : (
-          <div className="owner-rank-list">
-            {lowStock.slice(0, 6).map((row) => (
-              <div className="owner-rank-row" key={row.ingredientId}>
-                <span className="owner-rank warn"><UtensilsCrossed size={13} /></span>
-                <div><strong>{row.name}</strong><small>Stok {Math.round(row.stock)} {row.unit} • min {Math.round(row.minStock)}</small></div>
-                <b>{Math.max(0, Math.ceil(row.minStock - row.stock))} {row.unit}</b>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-    </>
+    </div>
   )
 }

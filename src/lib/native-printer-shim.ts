@@ -49,8 +49,10 @@ function completeRequest(requestId: string, payload: string): void {
   clearTimeout(entry.timer)
   try {
     const data = JSON.parse(payload) as Record<string, unknown>
-    if (data.ok === false) {
-      entry.reject(new Error(typeof data.error === 'string' ? data.error : 'Perintah printer gagal'))
+    // Only an explicit positive bridge response confirms submission. A malformed
+    // or missing acknowledgement must never be treated as a successful print.
+    if (data.ok !== true) {
+      entry.reject(new Error(typeof data.error === 'string' ? data.error : 'Konfirmasi printer tidak valid'))
       return
     }
     entry.resolve(data)
@@ -64,7 +66,7 @@ function request(host: NativePrinterHost, method: RequestMethod, args: string[] 
     const requestId = `sabana-${Date.now()}-${++sequence}`
     const timer = setTimeout(() => {
       pending.delete(requestId)
-      reject(new Error('Printer tidak merespons. Coba lagi.'))
+      reject(new Error(method === 'requestSendReceipt' ? 'Status kiriman cetak belum terkonfirmasi. Periksa struk fisik dan pastikan printer tidak sedang mencetak sebelum cetak ulang.' : 'Printer tidak merespons. Periksa koneksi.'))
     }, REQUEST_TIMEOUT_MS)
     pending.set(requestId, { resolve, reject, timer })
     try {

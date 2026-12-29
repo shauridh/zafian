@@ -151,6 +151,7 @@ try {
   console.error = originalConsoleError
 }
 check('kegagalan tulis ditolak, bukan ditelan', writeFailed)
+check('cache tidak mencatat transaksi yang gagal disimpan', storage.getCachedJson('pos-store') === undefined)
 check('pesan kuota penuh dapat dipahami pengguna', storage.describeStorageError(new DOMException('The quota has been exceeded.', 'QuotaExceededError')).includes('penuh'), storage.describeStorageError(new DOMException('The quota has been exceeded.', 'QuotaExceededError')))
 
 if (failures > 0) {

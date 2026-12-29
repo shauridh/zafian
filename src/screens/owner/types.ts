@@ -9,4 +9,5 @@ export type OwnerTabProps = {
   setStore: Dispatch<SetStateAction<PosStore>>
   notify: (message: string) => void
   goTab: (tab: OwnerTab) => void
+  isMasterDataset?: boolean
 }

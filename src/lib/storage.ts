@@ -246,16 +246,14 @@ function writeNow(key: string, value: unknown): Promise<void> {
 }
 
 /**
- * Tulis JSON ke backend aktif. Cache diperbarui segera, tetapi promise tetap
- * ditolak bila backend gagal agar UI bisa menampilkan error yang terlihat.
+ * Tulis JSON ke backend aktif. Cache hanya diperbarui setelah commit sukses.
+ * Kegagalan tidak boleh membuat transaksi spekulatif terlihat sudah tersimpan.
  */
 export function writeJson(key: string, value: unknown): Promise<void> {
-  memory.set(key, value)
-  if (backend === 'localstorage') {
-    // Fallback tetap sinkron agar perubahan langsung tersedia untuk pembacaan berikutnya.
-    return writeNow(key, value)
+  const run = async () => {
+    await writeNow(key, value)
+    memory.set(key, value)
   }
-  const run = () => writeNow(key, value)
   const next = writeChain.then(run, run)
   writeChain = next.catch((error) => {
     console.error(`Gagal menulis storage untuk key ${key}`, error)

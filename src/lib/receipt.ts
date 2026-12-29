@@ -15,6 +15,8 @@ export type ReceiptBranding = {
   showOrderType?: boolean
   showPaymentDetail?: boolean
   copies?: number
+  stagingDataset?: 'demo' | 'master'
+  reprint?: boolean
 }
 
 const fallback: Required<ReceiptBranding> = {
@@ -30,6 +32,8 @@ const fallback: Required<ReceiptBranding> = {
   showOrderType: true,
   showPaymentDetail: true,
   copies: 1,
+  stagingDataset:'demo',
+  reprint:false,
 }
 
 const money = (value: number) => `Rp${value.toLocaleString('id-ID')}`
@@ -48,10 +52,12 @@ function resolveBranding(branding: ReceiptBranding = {}): Required<ReceiptBrandi
     showOrderType: branding.showOrderType !== false,
     showPaymentDetail: branding.showPaymentDetail !== false,
     copies: Math.min(3, Math.max(1, Math.trunc(branding.copies ?? fallback.copies))),
+    stagingDataset:branding.stagingDataset==='master'?'master':'demo',
+    reprint:branding.reprint===true,
   }
 }
 
-export function brandingFromSettings(settings: AppSettings): ReceiptBranding {
+export function brandingFromSettings(settings: AppSettings, stagingDataset?:'master'): ReceiptBranding {
   return {
     businessName: settings.businessName,
     outletName: settings.outletName,
@@ -65,6 +71,7 @@ export function brandingFromSettings(settings: AppSettings): ReceiptBranding {
     showOrderType: settings.printer.showOrderType,
     showPaymentDetail: settings.printer.showPaymentDetail,
     copies: settings.printer.copies,
+    stagingDataset,
   }
 }
 
@@ -95,10 +102,17 @@ export function buildReceiptText(transaction: Transaction, branding: ReceiptBran
   const line = '-'.repeat(width)
   const row = (label: string, value: string) => `${label}${' '.repeat(Math.max(1, width - label.length - value.length))}${value}`
   const rows: string[] = []
+  if(transaction.number==='TES-PRINTER')rows.push(alignLine('UJI PRINTER - BUKAN TRANSAKSI',width,'center'))
+  else if(import.meta.env?.VITE_PRODUCTION_POS!=='1'){
+    if(import.meta.env?.VITE_STANDALONE_SESSION === '1')rows.push(alignLine('STAGING - BUKAN BUKTI BAYAR',width,'center'))
+    else if(config.stagingDataset==='master'){rows.push(alignLine('MASTER IMPOR - STAGING',width,'center'));rows.push(alignLine('SIMULASI - BUKAN BUKTI BAYAR',width,'center'))}
+    else if (import.meta.env?.VITE_SITES_AUTH === '1' || transaction.note?.includes('DATA DUMMY')) rows.push(alignLine('DATA DUMMY - BUKAN BUKTI BAYAR', width, 'center'))
+  }
   rows.push(alignLine(config.businessName.toUpperCase(), width, config.headerAlign))
   if (config.outletName) rows.push(alignLine(config.outletName, width, config.headerAlign))
   if (config.outletPhone) rows.push(alignLine(config.outletPhone, width, config.headerAlign))
   rows.push(line)
+  if(config.reprint)rows.push(alignLine('SALINAN - CETAK ULANG',width,'center'))
   rows.push(transaction.number)
   rows.push(new Date(transaction.createdAt).toLocaleString('id-ID'))
   if (config.showOrderType) rows.push(`Tipe: ${transaction.orderType}`)
@@ -115,6 +129,7 @@ export function buildReceiptText(transaction: Transaction, branding: ReceiptBran
     rows.push(row('BAYAR', money(transaction.paidAmount)))
     rows.push(row('KEMBALI', money(transaction.change)))
     rows.push(`Metode: ${transaction.paymentMethod}`)
+    if(transaction.paymentMethod==='QRIS')rows.push('QRIS terkonfirmasi manual')
   }
   if (transaction.status !== 'completed') rows.push(`STATUS: ${transaction.status.toUpperCase()}`)
   rows.push(line)
@@ -154,31 +169,36 @@ export type PrintOutcome =
   | { mode: 'bluetooth'; deviceName: string }
   | { mode: 'dialog' }
   | { mode: 'blocked' }
+  | { mode: 'busy' }
   | { mode: 'failed'; error: string }
 
 export function printOutcomeMessage(outcome: PrintOutcome): string {
-  if (outcome.mode === 'native') return `Struk dikirim ke ${outcome.deviceName} (native)`
-  if (outcome.mode === 'bluetooth') return `Struk dikirim ke ${outcome.deviceName} (Bluetooth)`
-  if (outcome.mode === 'dialog') return 'Dialog cetak dibuka • pilih printer thermal'
-  if (outcome.mode === 'failed') return `Cetak printer gagal: ${outcome.error}`
-  return 'Dialog cetak diblokir browser/WebView'
+  if (outcome.mode === 'native') return `Struk dikirim ke ${outcome.deviceName} (native). Periksa hasil cetak fisik.`
+  if (outcome.mode === 'bluetooth') return `Struk dikirim ke ${outcome.deviceName} (Bluetooth). Periksa hasil cetak fisik.`
+  if (outcome.mode === 'dialog') return 'Dialog cetak dibuka. Hasil cetak fisik belum diverifikasi.'
+  if (outcome.mode === 'busy') return 'Printer masih memproses kiriman lain. Tunggu dan periksa hasil sebelum cetak ulang.'
+  if (outcome.mode === 'failed') return `Status cetak belum terkonfirmasi: ${outcome.error}. Periksa struk fisik sebelum cetak ulang.`
+  return 'Dialog cetak diblokir. Gunakan riwayat untuk cetak ulang jika diperlukan.'
 }
 
+// A printer byte stream is not a transaction and must not interleave jobs.
+// No auto-retry/fallback after a failed or ambiguous send (it may be partial).
+let printInFlight=false
 async function printTextPreferred(text: string, title: string, branding: ReceiptBranding = {}): Promise<PrintOutcome> {
-  const config = resolveBranding(branding)
-  const active = getPrinterTransportStatus()
-  // Native boleh dicoba saat status terputus: bridge akan auto-connect ke
-  // printer tersimpan sebelum menulis payload.
-  if (active.kind === 'native' || active.canSend) {
-    try {
+  if(printInFlight)return {mode:'busy'}
+  printInFlight=true
+  try {
+    const config = resolveBranding(branding)
+    const active = getPrinterTransportStatus()
+    if (active.kind === 'native' || active.canSend) {
       await sendReceiptText(text, config.copies, config.fontSize)
       const deviceName = active.deviceName ?? 'Printer thermal'
       return { mode: active.kind === 'native' ? 'native' : 'bluetooth', deviceName }
-    } catch (error) {
-      return { mode: 'failed', error: error instanceof Error ? error.message : 'Gagal mengirim ke printer' }
     }
-  }
-  return openReceiptWindow(title, text, config) ? { mode: 'dialog' } : { mode: 'blocked' }
+    return openReceiptWindow(title, text, config) ? { mode: 'dialog' } : { mode: 'blocked' }
+  } catch (error) {
+    return { mode: 'failed', error: error instanceof Error ? error.message : 'Gagal mengirim ke printer' }
+  } finally { printInFlight=false }
 }
 
 /** Cetak lewat printer Bluetooth jika terhubung; jika tidak, pakai dialog print WebView. */

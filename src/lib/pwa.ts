@@ -84,8 +84,9 @@ export function registerPwa(): void {
 
 async function registerServiceWorker(): Promise<void> {
   try {
-    const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' })
+    const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' })
     update({ active: Boolean(registration.active) })
+    void registration.update().catch(() => undefined)
     navigator.serviceWorker.addEventListener('controllerchange', () => update({ controller: true, active: true }))
     await navigator.serviceWorker.ready
     update({ active: true, controller: Boolean(navigator.serviceWorker.controller) })
