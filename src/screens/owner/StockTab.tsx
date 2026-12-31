@@ -1,4 +1,4 @@
-import { useMemo, useState, useRef } from 'react'
+import { useLayoutEffect, useMemo, useState, useRef } from 'react'
 import { Boxes, ClipboardCheck, PackagePlus, Pencil, Plus, Ruler, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
 
 import type { Ingredient } from '../../domain/catalog'
@@ -24,7 +24,7 @@ type PurchaseLine = {
   enteredQty: number
 }
 
-export function StockTab({ store, setStore, notify, isMasterDataset=false }: OwnerTabProps) {
+export function StockTab({ store, setStore, notify, isMasterDataset=false, onSyncGuard }: OwnerTabProps) {
   const [query, setQuery] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('Semua')
   const [editing, setEditing] = useState<Ingredient | 'new' | null>(null)
@@ -49,6 +49,8 @@ export function StockTab({ store, setStore, notify, isMasterDataset=false }: Own
   const [openingPhysical,setOpeningPhysical]=useState(false)
   const [openingBusy,setOpeningBusy]=useState(false)
   const [openingError,setOpeningError]=useState('')
+  const syncBlocked=Boolean(editing||opnameEditing||adjusting||pendingDelete||pendingOpnameDelete||standardOpen||openingId||openingBusy||draft.length||lineQty||lineCost||lineNote)
+  useLayoutEffect(()=>{onSyncGuard?.(syncBlocked);return()=>onSyncGuard?.(false)},[syncBlocked,onSyncGuard])
   const openingLock=useRef(false)
   const openingAttempt=useRef<{next:typeof store;ingredientName:string}|null>(null)
   const unopened=useMemo(()=>isMasterDataset?store.ingredients.filter(item=>!hasOpeningStock(store,item.id)):[],[store,isMasterDataset])

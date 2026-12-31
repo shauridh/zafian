@@ -44,7 +44,7 @@ export function ReportsTab({ store, setStore, notify, isMasterDataset=false }: P
 
   return (
     <>
-      {isMasterDataset&&<p className="owner-setting-note" role="status">Master impor hanya membawa data katalog dan resep; transaksi/jurnal di sini berasal dari simulasi setelah aktivasi. Saldo awal stok fisik mencatat kuantitas saja, sehingga neraca belum mencerminkan nilai persediaan awal.</p>}
+      {isMasterDataset&&<p className="owner-setting-note" role="status">Master impor hanya membawa data katalog dan resep; {import.meta.env.VITE_PRODUCTION_POS==='1'?'transaksi/jurnal di sini adalah catatan outlet setelah aktivasi.':'transaksi/jurnal di sini berasal dari simulasi setelah aktivasi.'} Saldo awal stok fisik mencatat kuantitas saja, sehingga neraca belum mencerminkan nilai persediaan awal.</p>}
       <div className="report-period"><strong>Seluruh riwayat tercatat</strong><span>{store.transactions.filter(t=>t.status==='completed').length} transaksi selesai · {store.expenses.length} catatan biaya</span></div>
       {legacyCount>0 && <p className="owner-setting-note" role="status">{legacyCount} transaksi lama tidak memiliki snapshot HPP. HPP/laba lama merupakan estimasi dari katalog saat ini, bukan biaya historis terverifikasi.</p>}
       {emptyBomCount>0&&<p className="owner-setting-note" role="status">{emptyBomCount} transaksi menyimpan resep kosong. Jurnal belum memuat biaya bahan tersebut; HPP dan laba belum lengkap.</p>}

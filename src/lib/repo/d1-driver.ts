@@ -1,6 +1,7 @@
 import type { PosStore } from '../../domain/pos'
 import type { OnlineDriver } from '../online'
 import { readJson, writeJson } from '../storage'
+import { initialOnlineStore } from './snapshot'
 import { decodeD1Snapshot, planD1Commit, type D1Operation, type D1Snapshot } from './d1-plan'
 
 type D1Commit = {requestId:string; expectedRevision:number; operations:D1Operation[]}
@@ -12,7 +13,7 @@ const definitivelyRejected=(error:unknown)=>typeof error==='object'&&error!==nul
 /**
  * Preview adapter for future opt-in onboarding. No auto switch from Supabase.
  * Keeps owner token in closure only. Retries exact uncertain commit, blocks a
- * different write until resolved; concurrent device revisions require reload.
+ * different write until resolved; refresh never rebases an unconfirmed write.
  */
 export async function openD1Driver(options:D1Options):Promise<{initial:PosStore|null;outletId:string;driver:OnlineDriver}> {
   if (!options.sitesIdentity && !options.standaloneSession && !/^[A-Za-z0-9_-]{43}$/.test(options.token??'')) throw new Error('Kredensial pemilik tidak valid.')
@@ -37,6 +38,7 @@ export async function openD1Driver(options:D1Options):Promise<{initial:PosStore|
   }
   const initial=await decodeD1Snapshot(snapshot)
   let revision=snapshot.revision, previous=initial, pending:Pending|null=null, running=Promise.resolve()
+  let writes=0, refreshing=false
   const driver:OnlineDriver={
     save(store){
       const run=async()=>{
@@ -59,10 +61,30 @@ export async function openD1Driver(options:D1Options):Promise<{initial:PosStore|
         await outbox.write(key,null)
         revision=result.revision;previous=sent.store;pending=null
       }
-      running=running.catch(()=>undefined).then(run)
+      writes++
+      running=running.catch(()=>undefined).then(run).finally(()=>{writes--})
       return running
     },
-    flush(){return running}
+    flush(){return running},
+    async refresh(accept){
+      if(writes||pending||refreshing)return 'deferred'
+      refreshing=true
+      const startRevision=revision
+      try{
+        const fresh=await request<D1Snapshot|{outletId:string;revision:number;unchanged:true}>('/api/d1/repo?since='+startRevision)
+        if(fresh.outletId!==snapshot.outletId||!Number.isSafeInteger(fresh.revision)||fresh.revision<startRevision)throw new Error('Versi data cloud tidak valid.')
+        // A local edit or save may have started while the network was pending.
+        if(writes||pending||revision!==startRevision)return 'deferred'
+        if(fresh.revision===startRevision)return 'current'
+        if(!('rows' in fresh))throw new Error('Snapshot cloud belum lengkap.')
+        const decoded=await decodeD1Snapshot(fresh)
+        if(writes||pending||revision!==startRevision)return 'deferred'
+        const next=initialOnlineStore(decoded)
+        if(!accept(next))return 'deferred'
+        revision=fresh.revision;previous=decoded;snapshot=fresh
+        return 'updated'
+      }finally{refreshing=false}
+    }
   }
   return {initial,outletId:snapshot.outletId,driver}
 }

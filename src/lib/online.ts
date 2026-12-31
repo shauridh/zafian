@@ -11,6 +11,8 @@ import { saveStore } from './repo/snapshot'
 export type OnlineDriver = {
   save(store: PosStore): Promise<void>
   flush(): Promise<void>
+  /** Read cloud changes; adopt only when the caller accepts a clean snapshot. */
+  refresh?(accept: (store: PosStore) => boolean): Promise<'current' | 'updated' | 'deferred'>
 }
 
 let activeDriver: OnlineDriver | null = null

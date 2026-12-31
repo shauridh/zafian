@@ -24,6 +24,9 @@ type Props = {
   onToggleTheme: () => void
   initialTab?: OwnerTab
   isMasterDataset?: boolean
+  onTabChange?: (tab: OwnerTab) => void
+  onSyncGuard?: (blocked: boolean) => void
+  syncLabel?: string
 }
 
 const tabs = [
@@ -37,8 +40,9 @@ const tabs = [
   { id: 'backup' as const, label: 'Backup', icon: DatabaseBackup, title: 'Backup & data', subtitle: 'Unduh data, pulihkan perangkat, dan periksa audit log.' },
 ]
 
-export function OwnerScreen({ store, setStore, onBack, darkMode, onToggleTheme, initialTab = 'ringkasan', isMasterDataset=false }: Props) {
+export function OwnerScreen({ store, setStore, onBack, darkMode, onToggleTheme, initialTab = 'ringkasan', isMasterDataset=false, onTabChange, onSyncGuard, syncLabel }: Props) {
   const [tab, setTab] = useState<OwnerTab>(initialTab)
+  const changeTab=(next:OwnerTab)=>{setTab(next);onTabChange?.(next)}
   const [message, setMessage] = useState('')
   const activeShift = store.shifts.find((shift) => shift.status === 'open')
   const meta = tabs.find((item) => item.id === tab) ?? tabs[0]
@@ -51,7 +55,7 @@ export function OwnerScreen({ store, setStore, onBack, darkMode, onToggleTheme, 
   }
 
   const renderTab = () => {
-    const props = { store, setStore, notify, goTab: setTab, isMasterDataset }
+    const props = { store, setStore, notify, goTab: changeTab, isMasterDataset, onSyncGuard }
     switch (tab) {
       case 'menu': return <MenuTab {...props} />
       case 'kategori': return <CategoryTab {...props} />
@@ -69,7 +73,7 @@ export function OwnerScreen({ store, setStore, onBack, darkMode, onToggleTheme, 
       <header className="pos-topbar owner-topbar">
         <div className="brand">
           <div className="brand-mark"><ChefHat size={20} /></div>
-          <div><strong>Sabana POS</strong><span>Mode pemilik • {store.settings.outletName}</span>{store.settings.outletPhone && <span className="brand-phone">{store.settings.outletPhone}</span>}</div>
+          <div><strong>Sabana POS</strong><span>Mode pemilik • {store.settings.outletName}{syncLabel&&<small className="sync-indicator" role="status" aria-label={syncLabel}> · {syncLabel}</small>}</span>{store.settings.outletPhone && <span className="brand-phone">{store.settings.outletPhone}</span>}</div>
         </div>
         <div className="top-actions">
           <button className="owner-back" onClick={onBack}><ArrowLeft size={15} /> Kasir</button>
@@ -82,7 +86,7 @@ export function OwnerScreen({ store, setStore, onBack, darkMode, onToggleTheme, 
           <span className="owner-nav-label">KELOLA OUTLET</span>
           {tabs.map((item) => {
             const Icon = item.icon
-            return <button key={item.id} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)} aria-current={tab === item.id ? 'page' : undefined}><Icon size={16} />{item.label}</button>
+            return <button key={item.id} className={tab === item.id ? 'active' : ''} onClick={() => changeTab(item.id)} aria-current={tab === item.id ? 'page' : undefined}><Icon size={16} />{item.label}</button>
           })}
           <div className="owner-nav-foot">
             {activeShift ? <><span className="live-dot" /> Kas sistem shift aktif • {money(expectedCashForShift(store, activeShift))}</> : <>Shift belum dibuka</>}

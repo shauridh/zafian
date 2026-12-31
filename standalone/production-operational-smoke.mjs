@@ -97,13 +97,28 @@ try{
  // Two devices, same revision. First durable sale wins; stale concurrent sale cannot deduct again.
  const otherOutbox={read:async()=>null,write:async()=>{}}
  const stale=await openD1Driver({standaloneSession:true,fetcher:fetcher(true),outbox:otherOutbox})
+ const observer=await openD1Driver({standaloneSession:true,fetcher:fetcher(true),outbox:otherOutbox})
+ const initialRevision=(await read()).snapshot.revision
+ const noChange=await (await fetcher(true)('/api/d1/repo?since='+initialRevision)).json()
+ assert.deepEqual(noChange,{outletId:raw,revision:initialRevision,unchanged:true})
+ assert.equal((await mf.dispatchFetch(origin+'/api/d1/repo?since='+initialRevision)).status,401)
+ assert.equal(await observer.driver.refresh(()=>{throw Error('unchanged refresh must not adopt')}),'current')
  const cash=makeSale('cash-sale',1,'Cash',2,50000),cashNext=withSale(cash)
  dropNextAck=true;await assert.rejects(()=>driver.save(cashNext),/lost D1 ACK/);assert.equal(sends.length,0)
  const uncertain=await read();assert.equal(uncertain.store.transactions.length,1);assert.equal(uncertain.store.transactions[0].id,cash.id)
+ assert.equal(await driver.refresh(()=>{throw Error('unconfirmed save must not adopt')}),'deferred')
  const sent=commits.at(-1);await driver.save(cashNext)
  assert.deepEqual(commits.at(-1),sent);assert.equal((await read()).snapshot.revision,uncertain.snapshot.revision)
  await assert.rejects(()=>stale.driver.save(withSale(makeSale('stale-sale',1,'Cash',2,50000))),e=>e.code==='revision_conflict')
  assert.equal((await read()).store.transactions.length,1)
+ const observedWrites=commits.length
+ assert.equal(await observer.driver.refresh(()=>false),'deferred')
+ let observed;assert.equal(await observer.driver.refresh(store=>{observed=store;return true}),'updated')
+ assert.equal(observed.transactions.length,1);assert.equal(observed.transactions[0].id,cash.id)
+ assert.equal(observed.nextTransactionNumber,(await read()).store.nextTransactionNumber)
+ assert.equal(commits.length,observedWrites,'polling must never write')
+ assert.equal(await observer.driver.refresh(()=>{throw Error('unchanged refresh must not adopt')}),'current')
+ console.log('PASS authenticated revision poll, read-only refresh, rejected adoption leaves revision untouched, pending ACK protected')
  current=cashNext
  // Partial printer write after the one durable cash sale: no fallback or retry.
  globalThis.window={open(){dialogAttempts++;return null},SabanaNative:host};assert.equal(installNativePrinterShim(),true)

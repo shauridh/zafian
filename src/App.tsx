@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ComponentType, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type Dispatch, type SetStateAction } from 'react'
 import { Banknote, ChefHat, ChevronRight, Cloud, CreditCard, History, MoreHorizontal, Moon, Package, Plus, Printer, Receipt, Save, ShoppingBag, Sun } from 'lucide-react'
 import { cashMovementsForShift, cashSalesForShift, cashShortAgainstFloat, expectedCashForShift, handoverToOwner, type CartItem, type CashMovement, type HeldOrder, type PaymentMethod, type PosStore, type PreOrder, type Shift, type Transaction } from './domain/pos'
 import { createAndStoreBackup, ensureDailyBackup } from './lib/backup'
 import { snapshotCartItems } from './domain/inventory'
 import { cashQuickAmounts, topPaidMenuIds } from './domain/cashier'
 import { createId } from './lib/id'
-import { isOnlineMode } from './lib/online'
+import { getOnlineDriver, isOnlineMode } from './lib/online'
 import { loadPosStore, savePosStore } from './lib/persistence'
 import { describeStorageError } from './lib/storage'
 import { brandingFromSettings, printOutcomeMessage, printReceiptPreferred } from './lib/receipt'
@@ -25,6 +25,9 @@ type OwnerScreenComponent = ComponentType<{
   onToggleTheme: () => void
   initialTab?: OwnerTab
   isMasterDataset?: boolean
+  onTabChange?: (tab: OwnerTab) => void
+  onSyncGuard?: (blocked: boolean) => void
+  syncLabel?: string
 }>
 
 type OrderType = 'Takeaway' | 'Dine in' | 'GoFood' | 'GrabFood' | 'ShopeeFood'
@@ -84,7 +87,7 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
   const [refundQrisConfirmed,setRefundQrisConfirmed] = useState(false)
   const [preOrderCustomer, setPreOrderCustomer] = useState('')
   const [preOrderPickup, setPreOrderPickup] = useState('')
-  const [store, setStore] = useState<PosStore>(() => loadPosStore({ seed: !isOnlineMode() }))
+  const [store, setStoreState] = useState<PosStore>(() => loadPosStore({ seed: !isOnlineMode() }))
   const [activeShiftId, setActiveShiftId] = useState(() => store.shifts.find((shift) => shift.status === 'open')?.id ?? '')
   const [ownerTab, setOwnerTab] = useState<OwnerTab>('ringkasan')
   const [storageError, setStorageError] = useState('')
@@ -97,6 +100,12 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
   },[onDatasetGuard,commitLocked,closingShift,storageError,modal,cart.length,screen])
 
   const storeRef = useRef(store)
+  // Keep the latest local edit synchronously visible to an in-flight refresh.
+  const setStore: Dispatch<SetStateAction<PosStore>> = useCallback((update) => {
+    const next=typeof update==='function'?update(storeRef.current):update
+    storeRef.current=next
+    setStoreState(next)
+  },[])
   const lastSavedRef = useRef<PosStore | null>(null)
   const darkMode = store.settings.theme === 'dark'
   const toggleTheme = () => setStore((current) => ({ ...current, settings: { ...current.settings, theme: current.settings.theme === 'dark' ? 'light' : 'dark' } }))
@@ -107,7 +116,7 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
     ? topMenuIds.flatMap(id => menu.filter(item => item.id === id))
     : menu.slice(0, 4)
 
-  const activeShift = store.shifts.find((shift) => shift.id === activeShiftId)
+  const activeShift = store.shifts.find((shift) => shift.id === activeShiftId && shift.status === 'open')
   const shiftCash = activeShift ? cashSalesForShift(store, activeShift.id) : 0
   const shiftQris = activeShift ? store.transactions.filter((item) => item.shiftId === activeShift.id && item.paymentMethod === 'QRIS' && item.status === 'completed').reduce((sum, item) => sum + item.subtotal, 0) : 0
   const historyPageSize = 6
@@ -141,7 +150,57 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
       .catch(() => { /* dicoba lagi saat mode pemilik dibuka */ })
     return () => { active = false }
   }, [OwnerScreenView, screen])
-  useEffect(() => { storeRef.current = store }, [store])
+  // Refresh read-only views and idle cashier state in place. Editing, pending
+  // payments and unsaved snapshots keep their original optimistic revision.
+  const syncSafeRef=useRef(false)
+  const cartRef=useRef(cart)
+  useLayoutEffect(()=>{cartRef.current=cart},[cart])
+  const ownerSyncBlocked=useRef(false)
+  const guardOwnerSync=useCallback((blocked:boolean)=>{ownerSyncBlocked.current=blocked},[])
+  const [syncState,setSyncState]=useState<'checking'|'synced'|'paused'|'offline'>('checking')
+  const safeView=!commitLocked&&!closingShift&&!storageError&&
+    (screen==='pos'?(!modal||modal==='history'||modal==='more'||modal==='held-orders'):
+      !['pengaturan','backup'].includes(ownerTab))
+  useLayoutEffect(()=>{syncSafeRef.current=safeView},[safeView])
+  const syncNow=useRef<()=>void>(()=>{})
+  useEffect(()=>{
+    const driver=getOnlineDriver()
+    if(!driver?.refresh)return
+    let alive=true, busy=false
+    const tick=async()=>{
+      if(!alive||busy||document.visibilityState==='hidden')return
+      if(!navigator.onLine){setSyncState('offline');return}
+      const canAccept=()=>alive&&syncSafeRef.current&&!ownerSyncBlocked.current&&!document.querySelector('.owner-layout [role=dialog]')&&!postingRef.current&&!pendingCommitRef.current&&lastSavedRef.current===storeRef.current
+      if(!canAccept()){setSyncState('paused');return}
+      busy=true
+      try{
+        const result=await driver.refresh!(next=>{
+          if(!canAccept())return false
+          lastSavedRef.current=next
+          setStore(next)
+          setActiveShiftId(id=>next.shifts.some(s=>s.id===id&&s.status==='open')?id:next.shifts.find(s=>s.status==='open')?.id??'')
+          // Update an uncharged cart to the current catalog, including price.
+          // A removed/inactive product is removed rather than sold at stale price.
+          if(cartRef.current.some(line=>{const item=next.menus.find(m=>m.id===line.id&&m.active);return !item||item.price!==line.price||item.name!==line.name}))setMessage('Menu atau harga berubah dari HP lain. Periksa keranjang sebelum pembayaran.')
+          setCart(current=>current.flatMap(line=>{
+            const item=next.menus.find(m=>m.id===line.id&&m.active)
+            return item?[{id:item.id,name:item.name,category:item.category,price:item.price,emoji:item.emoji,imageUrl:item.imageUrl,qty:line.qty}]:[]
+          }))
+          return true
+        })
+        if(alive)setSyncState(result==='deferred'?'paused':'synced')
+      }catch{if(alive)setSyncState('offline')}
+      finally{busy=false}
+    }
+    syncNow.current=()=>void tick()
+    const timer=window.setInterval(()=>void tick(),5000)
+    const wake=()=>void tick()
+    window.addEventListener('online',wake);window.addEventListener('focus',wake)
+    document.addEventListener('visibilitychange',wake)
+    void tick()
+    return()=>{alive=false;syncNow.current=()=>{};window.clearInterval(timer);window.removeEventListener('online',wake);window.removeEventListener('focus',wake);document.removeEventListener('visibilitychange',wake)}
+  },[setStore])
+  useEffect(()=>{if(safeView)syncNow.current()},[safeView])
   useEffect(() => {
     let active = true
     const runDailyBackup = () => {
@@ -442,6 +501,7 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
     setMessage(`Shift dibuka • float ${money(opening)}`)
   }
 
+  const syncLabel=syncState==='synced'?'Data sinkron':syncState==='paused'?'Sinkron dilanjutkan setelah edit':syncState==='offline'?'Koneksi sync terputus':'Memeriksa data cloud'
   const storageAlerts = <>
     {storageError && <div className="storage-alert danger" role="alert"><strong>Data gagal disimpan</strong><span>{storageError}</span><div><button onClick={retryStorage}>Coba lagi</button><button onClick={() => setStorageError('')}>Tutup</button></div></div>}
     {storageWarning && !storageWarningDismissed && <div className="storage-alert warning" role="status"><strong>Perhatian penyimpanan</strong><span>{storageWarning}</span><div><button onClick={() => setStorageWarningDismissed(true)}>Mengerti</button></div></div>}
@@ -449,14 +509,14 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
 
   if (screen === 'owner') return <>
     {OwnerScreenView
-      ? <OwnerScreenView store={store} setStore={setStore} onBack={() => setScreen('pos')} darkMode={darkMode} onToggleTheme={toggleTheme} initialTab={ownerTab} isMasterDataset={isMasterDataset} />
+      ? <OwnerScreenView store={store} setStore={setStore} onBack={() => setScreen('pos')} darkMode={darkMode} onToggleTheme={toggleTheme} initialTab={ownerTab} onTabChange={setOwnerTab} onSyncGuard={guardOwnerSync} syncLabel={getOnlineDriver()?.refresh?syncLabel:undefined} isMasterDataset={isMasterDataset} />
       : <div className="boot-screen">Memuat mode pemilik…</div>}
     {storageAlerts}
   </>
 
   return <div className={`pos-shell pos-screen${darkMode ? ' dark-theme' : ''}${mobileCartOpen ? ' mobile-cart-open' : ''}`}>
     <header className="pos-topbar">
-      <div className="brand"><div className="brand-mark">{import.meta.env.VITE_PRODUCTION_POS==='1'?<img src="/favicon.svg" alt="Zafian POS" width="32" height="32"/>:<ChefHat size={20} />}</div><div><strong>{import.meta.env.VITE_PRODUCTION_POS==='1'?'Zafian POS':'Sabana POS'}</strong><span>{store.settings.outletName}</span>{store.settings.outletPhone && <span className="brand-phone">{store.settings.outletPhone}</span>}</div></div>
+      <div className="brand"><div className="brand-mark">{import.meta.env.VITE_PRODUCTION_POS==='1'?<img src="/favicon.svg" alt="Zafian POS" width="32" height="32"/>:<ChefHat size={20} />}</div><div><strong>{import.meta.env.VITE_PRODUCTION_POS==='1'?'Zafian POS':'Sabana POS'}</strong><span>{store.settings.outletName}{getOnlineDriver()?.refresh&&<small className="sync-indicator" role="status" aria-label={syncLabel}> · {syncLabel}</small>}</span>{store.settings.outletPhone && <span className="brand-phone">{store.settings.outletPhone}</span>}</div></div>
       <div className="top-actions"><button className="top-status printer-status" onClick={() => requestOwnerAccess('pengaturan')} aria-label="Pengaturan printer" title="Pengaturan printer"><Printer size={17} /></button><button className={`top-status save-status${online ? '' : ' offline'}`} onClick={() => { void savePosStore(store).then(() => { lastSavedRef.current = store; setMessage(d1Mode ? 'Penyimpanan cloud terkonfirmasi' : online ? 'Tersimpan di perangkat' : 'Offline • data tersimpan di perangkat') }).catch((error: unknown) => setStorageError(describeStorageError(error))) }} aria-label={d1Mode ? (online ? 'Cloud, simpan ulang data' : 'Offline, penyimpanan cloud tidak tersedia') : online ? 'Online, klik untuk simpan ulang data ke perangkat' : 'Offline, data tersimpan lokal'} title={d1Mode ? (online ? 'Simpan ke cloud' : 'Offline — penyimpanan cloud tidak tersedia') : online ? 'Online — simpan ke perangkat' : 'Offline — tersimpan lokal'}><Save size={17} /></button><button className="top-status history-status" onClick={() => setModal('history')} aria-label="Riwayat transaksi" title="Riwayat transaksi"><History size={17} /></button><button className="top-status theme-status" onClick={toggleTheme} aria-label={darkMode ? 'Gunakan tema terang' : 'Gunakan tema gelap'} title={darkMode ? 'Tema terang' : 'Tema gelap'}>{darkMode ? <Sun size={17} /> : <Moon size={17} />}</button><button className="icon-btn" onClick={() => setModal('more')} aria-label="Menu"><MoreHorizontal /></button><button className="avatar" onClick={() => requestOwnerAccess('ringkasan')} aria-label="Buka mode pemilik" title="Mode pemilik">P</button></div>
     </header>
     <main className="pos-main">

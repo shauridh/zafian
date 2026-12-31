@@ -115,6 +115,15 @@ export function createWorker(authenticate=owner){return {async fetch(req,env){
   if(!url.pathname.startsWith('/api/')&&env.ASSETS)return env.ASSETS.fetch(req)
   const o=await authenticate(req,db)
   if(url.pathname==='/api/d1/repo'&&req.method==='GET'){
+   // Lightweight authenticated poll: unchanged revisions never load the catalog/history.
+   // On a change the existing atomic batch still ties revision to the exact rows.
+   const since=url.searchParams.get('since')
+   if(since!==null){
+    check(/^\d{1,16}$/.test(since)&&Number.isSafeInteger(Number(since)),400,'invalid_revision')
+    const v=await first(db,'SELECT revision FROM outlets WHERE id=?',o.outlet_id)
+    check(v,404,'outlet_not_found')
+    if(v.revision===Number(since))return send({outletId:o.outlet_id,revision:v.revision,unchanged:true})
+   }
    // single D1 batch ensures revision and records share a transaction snapshot.
    const [v,r]=await db.batch([stmt(db,'SELECT revision FROM outlets WHERE id=?',o.outlet_id),stmt(db,'SELECT table_name,data FROM repo_rows WHERE outlet_id=? ORDER BY table_name,row_id LIMIT 8001',o.outlet_id)])
    check(r.results.length<=8000,413,'snapshot_too_large')
