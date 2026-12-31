@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useState, useRef } from 'react'
 import { Boxes, ClipboardCheck, PackagePlus, Pencil, Plus, Ruler, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
 
 import type { Ingredient } from '../../domain/catalog'
-import { inventoryRows, legacyCostCount, type StockMovement } from '../../domain/inventory'
+import { inventoryRows, legacyCostCount, usageFromTransactions, type StockMovement } from '../../domain/inventory'
 import { applyIngredientUsageBulk, ingredientHistoryLocked, removeIngredient } from '../../lib/catalog-ops'
 import { createId } from '../../lib/id'
 import { OPENING_STOCK_PREFIX,hasOpeningStock } from '../../lib/master-stock-ui'
@@ -71,8 +71,11 @@ export function StockTab({ store, setStore, notify, isMasterDataset=false, onSyn
       const actual=Number(openingQty)
       if(!openingQty.trim()||!Number.isFinite(actual)||actual<0){setOpeningError('Masukkan jumlah fisik aktual (nol jika memang kosong).');return}
       const createdAt=new Date().toISOString()
-      const note=OPENING_STOCK_PREFIX+'FISIK'+(openingNote.trim()?' — '+openingNote.trim().slice(0,145):'')
-      const next:typeof store={...store,stockMovements:[...store.stockMovements,{id:createId(),createdAt,ingredientId:ingredient.id,type:'adjustment',qty:actual,totalCost:0,note}],auditLog:[...store.auditLog,{id:createId(),createdAt,action:'adjustment',detail:`Saldo awal ${ingredient.name}: ${actual} ${ingredient.unit}`}]}
+      const priorUsage=usageFromTransactions(store.transactions,store.menus).get(ingredient.id)??0
+      const note=OPENING_STOCK_PREFIX+'FISIK'+(priorUsage>0?' — hitung='+actual+'; pemakaian='+priorUsage+(openingNote.trim()?'; '+openingNote.trim().slice(0,145):''):(openingNote.trim()?' — '+openingNote.trim().slice(0,145):''))
+      const openingMovement=actual+priorUsage
+      if(!Number.isFinite(openingMovement)||openingMovement>1e9){setOpeningError('Jumlah saldo awal di luar batas. Periksa satuan bahan.');return}
+      const next:typeof store={...store,stockMovements:[...store.stockMovements,{id:createId(),createdAt,ingredientId:ingredient.id,type:'adjustment',qty:openingMovement,totalCost:0,note}],auditLog:[...store.auditLog,{id:createId(),createdAt,action:'adjustment',detail:`Saldo awal ${ingredient.name}: fisik ${actual} ${ingredient.unit} + pemakaian sebelumnya ${priorUsage} (rekonsiliasi kuantitas)`}]}
       openingAttempt.current={next,ingredientName:ingredient.name}
     }
     const attempt=openingAttempt.current
@@ -230,7 +233,7 @@ export function StockTab({ store, setStore, notify, isMasterDataset=false, onSyn
       {isMasterDataset&&<section className="owner-panel master-opening-panel">
         <div className="owner-panel-head"><div><h2>Saldo awal</h2><p className="owner-muted">Stok tidak ikut diimpor. Hitung jumlah nyata satu kali per bahan; nol hanya jika memang kosong. Saldo awal ini bukan pembelian atau selisih opname dan tidak membukukan nilai persediaan awal ke jurnal.</p></div>
           {unopened.length>0&&<button className="owner-ghost" onClick={()=>openOpening(unopened[0].id)}>Catat saldo awal</button>}
-        </div><strong>{opened.length}/{store.ingredients.length} bahan punya saldo awal tercatat</strong>{unopened.length>0&&<p className="owner-muted">{unopened.length} belum punya saldo awal. Pembelian, opname dan penjualan yang memakai bahan tersebut belum tersedia sampai saldo awal dicatat.</p>}
+        </div><strong>{opened.length}/{store.ingredients.length} bahan punya saldo awal tercatat</strong>{unopened.length>0&&<p className="owner-muted">{unopened.length} belum punya saldo awal. Penjualan tetap dapat dicatat; catat hitungan fisik sebelum pembelian atau opname. Pemakaian sebelum penghitungan akan direkonsiliasi otomatis.</p>}
       </section>}
       {legacyCostCount(store.transactions)>0 && <p className="owner-muted" role="status">Riwayat lama tanpa snapshot resep: pemakaian stok lama masih estimasi berdasarkan resep saat ini.</p>}
       <section className="owner-panel">
@@ -373,7 +376,7 @@ export function StockTab({ store, setStore, notify, isMasterDataset=false, onSyn
                   const known=!isMasterDataset||hasOpeningStock(store,row.ingredientId)
                   return <tr key={row.ingredientId}>
                     <td><strong>{row.name}</strong><span className="owner-cell-sub">{ingredient.category || 'Lainnya'} • {row.unit} • {ingredient.usagePerPurchaseUnit} {row.unit} per {ingredient.purchaseUnit}</span></td>
-                    <td>{known?<span className={row.stock < row.minStock ? 'owner-pill danger' : 'owner-pill ok'}>{Math.round(row.stock)} {row.unit}</span>:<span className="owner-pill warn">Belum dihitung</span>}</td>
+                    <td>{known?<span className={row.stock < row.minStock ? 'owner-pill danger' : 'owner-pill ok'}>{row.stock.toLocaleString('id-ID',{maximumFractionDigits:6})} {row.unit}</span>:<span className="owner-pill warn">Belum dihitung</span>}</td>
                     <td>{Math.round(row.minStock)}</td>
                     <td>{standards[ingredient.id] ? `${standards[ingredient.id]} ${row.unit}` : '—'}</td>
                     <td>{known?Math.round(row.used):'—'}</td>
@@ -397,7 +400,7 @@ export function StockTab({ store, setStore, notify, isMasterDataset=false, onSyn
         <Field label="Bahan" hint="Hanya bahan yang belum memiliki saldo awal."><select aria-label="Bahan saldo awal" value={openingId} disabled={openingBusy||Boolean(openingAttempt.current)} onChange={event=>{setOpeningId(event.target.value);setOpeningQty('');setOpeningNote('');setOpeningPhysical(false)}}>{unopened.map(item=><option key={item.id} value={item.id}>{item.name} ({item.unit})</option>)}</select></Field>
         <Field label={`Jumlah fisik (${store.ingredients.find(item=>item.id===openingId)?.unit??'unit'})`} hint="Isi nol secara eksplisit jika stok benar-benar kosong."><input aria-label="Jumlah saldo awal fisik" type="number" inputMode="decimal" min="0" step="0.01" value={openingQty} disabled={openingBusy||Boolean(openingAttempt.current)} onChange={event=>setOpeningQty(event.target.value)} /></Field>
         <Field label="Catatan (opsional)"><input maxLength={160} value={openingNote} disabled={openingBusy||Boolean(openingAttempt.current)} onChange={event=>setOpeningNote(event.target.value)}/></Field>
-        <label className="qris-check"><input type="checkbox" checked={openingPhysical} disabled={openingBusy||Boolean(openingAttempt.current)} onChange={e=>setOpeningPhysical(e.target.checked)}/><span>Saya sudah menghitung jumlah fisik bahan ini; bukan angka simulasi.</span></label><p className="owner-muted">Ini hitung awal kuantitas, bukan opname selisih dan bukan transaksi pembelian. Tidak menambah laba/rugi.</p>
+        <label className="qris-check"><input type="checkbox" checked={openingPhysical} disabled={openingBusy||Boolean(openingAttempt.current)} onChange={e=>setOpeningPhysical(e.target.checked)}/><span>Saya sudah menghitung jumlah fisik bahan ini; bukan angka simulasi.</span></label><p className="owner-muted">Masukkan stok fisik saat ini. Pemakaian resep sebelum hitung awal diperhitungkan otomatis agar saldo mengikuti hitungan fisik. Ini bukan pembelian atau laba/rugi.</p>
         {openingError&&<p className="auth-error" role="alert">{openingError}</p>}
         <div className="editor-actions"><span className="editor-spacer"/><button className="owner-ghost" disabled={openingBusy||Boolean(openingAttempt.current)} onClick={closeOpening}>Batal</button><button className="owner-primary" disabled={openingBusy||!openingPhysical} onClick={()=>void saveOpening()}>{openingBusy?'Menyimpan…':openingAttempt.current?'Coba simpan lagi':'Simpan saldo awal'}</button></div>
       </Modal>}

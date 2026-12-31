@@ -54,13 +54,13 @@ export function ReportsTab({ store, setStore, notify, isMasterDataset=false }: P
           <p className="owner-muted">Seluruh transaksi selesai termasuk piutang, biaya tercatat dan opname. Berbeda dari Ringkasan omzet lunas per periode.</p>
           <div className="owner-metric-list">
             <div><span>Penjualan</span><b>{money(profit.revenue)}</b></div>
-            <div><span>{hppLabel?`HPP (${hppLabel})`:'Harga pokok penjualan'}</span><b>−{money(profit.cogs)}</b></div>
-            <div className="strong"><span>{hppLabel?`Laba kotor (${hppLabel})`:'Laba kotor'}</span><b>{money(profit.grossProfit)}</b></div>
+            <div><span>{hppLabel?`HPP (${hppLabel})`:'Harga pokok penjualan'}</span><b>{emptyBomCount>0?money(profit.cogs)+' tercatat':'−'+money(profit.cogs)}</b></div>
+            <div className="strong"><span>{hppLabel?`Laba kotor (${hppLabel})`:'Laba kotor'}</span><b>{emptyBomCount>0?'Belum lengkap':money(profit.grossProfit)}</b></div>
             <div><span>Beban operasional</span><b>{profit.operatingExpenses >= 0 ? '−' : '+'}{money(Math.abs(profit.operatingExpenses))}</b></div>
             {profit.inventoryAdjustment !== 0 && (
               <div><span>Termasuk selisih persediaan</span><b>{profit.inventoryAdjustment >= 0 ? '−' : '+'}{money(Math.abs(profit.inventoryAdjustment))}</b></div>
             )}
-            <div className="strong report-net"><span>{hppLabel?`Laba bersih (${hppLabel})`:'Laba bersih'}</span><b>{money(profit.netProfit)}</b></div>
+            <div className="strong report-net"><span>{hppLabel?`Laba bersih (${hppLabel})`:'Laba bersih'}</span><b>{emptyBomCount>0?'Belum lengkap':money(profit.netProfit)}</b></div>
           </div>
         </section>
 

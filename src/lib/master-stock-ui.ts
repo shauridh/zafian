@@ -25,8 +25,7 @@ export function incompleteRecipeMenus(store:PosStore,items:Pick<CartItem,'id'>[]
  return [...new Set(items.map(item=>item.id))].flatMap(id=>{const menu=store.menus.find(entry=>entry.id===id);return !menu||!hasCompleteRecipe(store,menu.recipe)?[menu?.name??'Menu tidak ditemukan']:[]})
 }
 
-/** Production checkout preflight. The server repeats this against latest committed
- * rows and protects the same revision atomically. Do not use this to reserve stock. */
+/** Advisory only: a negative book balance is allowed, never a stock reservation. */
 export function insufficientStockIngredients(store:PosStore,items:Pick<CartItem,'id'|'qty'>[]):string[]{
  const demand=new Map<string,number>()
  for(const item of items){

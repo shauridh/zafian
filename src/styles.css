@@ -1312,3 +1312,5 @@
 @media(max-width:420px){.transaction-history-modal{padding:18px 18px 16px}.transaction-history-modal .history-tools{margin:8px 0 5px}.transaction-history-modal .history-filter-panel{margin:4px 0;padding:7px}.transaction-history-modal .history-filter-list{max-height:40dvh}.transaction-history-modal .history-pagination{margin-bottom:8px}.transaction-history-modal .history-pagination button{padding:0 6px}.transaction-history-modal .checkout-btn{min-height:44px}}
 .transaction-history-modal > .modal-close{position:absolute;top:10px;right:10px;margin:0;float:none;min-height:44px;min-width:44px}
 .transaction-history-modal > h2{padding-right:32px}
+
+.sale-stock-warning {color:var(--color-fg);background:color-mix(in srgb,#d18b0b 14%,transparent);border:1px solid #c88b28;border-radius:8px;padding:7px 9px;}

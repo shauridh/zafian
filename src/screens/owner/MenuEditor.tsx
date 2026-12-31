@@ -187,7 +187,7 @@ export function MenuEditor({ store, setStore, notify, menu, onClose, isMasterDat
             </>
           )}
           <div className="recipe-list">
-            {recipe.length === 0 && <p className="owner-muted">{isMasterDataset?'HPP belum lengkap. Menu tetap di katalog; transaksi tidak dapat diproses sebelum resep lengkap.':'Belum ada bahan. Menu tetap bisa dijual tanpa resep, tetapi HPP tercatat Rp0.'}</p>}
+            {recipe.length === 0 && <p className="owner-muted">{isMasterDataset?'HPP belum lengkap. Menu tetap bisa dijual; bahan tidak berkurang hingga resep tersedia untuk penjualan berikutnya.':'Belum ada bahan. Menu tetap bisa dijual tanpa resep; HPP belum diketahui.'}</p>}
             {recipe.map((line, index) => {
               const ingredient = store.ingredients.find((item) => item.id === line.ingredientId)
               return (

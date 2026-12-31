@@ -54,13 +54,13 @@ try{
  const shift={type:'upsert',table:'shifts',row:{outlet_id:master.outletId,id:'shift',opened_at:at,closed_at:null,opening_float:0,actual_cash:null,status:'open'}}
  const sale={type:'upsert',table:'transactions',row:{outlet_id:master.outletId,id:'sale',shift_id:'shift',number:'POS-1',created_at:at,order_type:'Takeaway',payment_method:'Cash',items:[{id:'menu',name:'Paket ayam',category:'Paket',price:20000,qty:1,recipeSnapshot:[{ingredientId:'raw',qty:10,unitCost:12.3456}]}],subtotal:20000,paid_amount:20000,change_due:0,status:'completed',note:null,status_reason:null,status_changed_at:null}}
  const sAudit=[{id:'open',createdAt:at,action:'shift_open',detail:'Buka shift'}, {id:'sale-a',createdAt:at,action:'sale',detail:'POS-1'}]
- assert.equal((await commit('sale-before-stock',1,[shift,sale,audit(sAudit)])).status,409)
- assert.equal((await commit('first-zero',1,[opening('first',0),audit([a1])])).status,200)
- assert.equal((await commit('second-zero',2,[opening('second',0),audit([a1,{...a1,id:'a2'}])])).status,409)
+ assert.equal((await commit('sale-before-stock',1,[shift,sale,audit(sAudit)])).status,200)
+ assert.equal((await commit('first-zero',2,[opening('first',10,'[SALDO AWAL] FISIK — hitung=0; pemakaian=10'),audit([...sAudit,a1])])).status,200)
+ assert.equal((await commit('second-zero',3,[opening('second',0),audit([...sAudit,a1,{...a1,id:'a2'}])])).status,409)
  assert.equal((await call('/api/d1/repo','A',undefined,true)).rows.filter(r=>r.table==='stock_movements').length,1)
- const decoded=await decodeD1Snapshot(await call('/api/d1/repo','A',undefined,true));assert.equal(decoded.stockMovements.length,1);assert.equal(decoded.stockMovements[0].qty,0);assert.match(decoded.stockMovements[0].note,/^\[SALDO AWAL\] /)
- assert.equal((await commit('sale-after-opening',2,[shift,sale,audit([a1,...sAudit])])).status,200)
- assert.equal((await call('/api/d1/repo','A',undefined,true)).rows.filter(r=>r.table==='transactions').length,1)
+ const decoded=await decodeD1Snapshot(await call('/api/d1/repo','A',undefined,true));assert.equal(decoded.stockMovements.length,1);assert.equal(decoded.stockMovements[0].qty,10);assert.match(decoded.stockMovements[0].note,/^\[SALDO AWAL\] /)
+ assert.equal((await commit('sale-after-opening',3,[{...sale,row:{...sale.row,id:'sale-2',number:'POS-2'}},audit([...sAudit,a1,{...sAudit[1],id:'sale-b',detail:'POS-2'}])])).status,200)
+ assert.equal((await call('/api/d1/repo','A',undefined,true)).rows.filter(r=>r.table==='transactions').length,2)
  assert.deepEqual(await call('/api/d1/repo','A'),demo)
  console.log('PASS local workerd: isolated owner master, hidden chunks, atomic finish, tamper/replay, no dummy or transaction mutation, fractional cost, explicit zero opening/reset guard')
  if(process.argv[2]){

@@ -4,7 +4,7 @@ const canonical=x=>Array.isArray(x)?'['+x.map(canonical).join(',')+']':x!==null&
 const eq=(a,b)=>canonical(a)===canonical(b)
 const stable=(a,b,excluded)=>eq(Object.fromEntries(Object.entries(a).filter(([k])=>!excluded.includes(k))),Object.fromEntries(Object.entries(b).filter(([k])=>!excluded.includes(k))))
 export async function validateMutation(db,outlet,operations,key,{master=false,production=false}={}){
- const map=new Map(), cache=new Map(), demand=new Map()
+ const map=new Map(), cache=new Map()
  const opening=async ingredient=>!!await stmt(db,"SELECT 1 FROM repo_rows WHERE outlet_id=? AND table_name='stock_movements' AND json_extract(data,'$.ingredient_id')=? AND json_extract(data,'$.type')='adjustment' AND substr(json_extract(data,'$.note'),1,13)='[SALDO AWAL] ' LIMIT 1",outlet,ingredient).first()
  for(const op of operations){
   const rowId=op.type==='upsert'?key(op.table,op.row):op.id
@@ -87,6 +87,17 @@ export async function validateMutation(db,outlet,operations,key,{master=false,pr
     check(master&&row.type==='adjustment'&&row.qty>=0&&row.note.trim().length>12,409,'invalid_opening_stock')
     const any=await stmt(db,"SELECT 1 FROM repo_rows WHERE outlet_id=? AND table_name='stock_movements' AND json_extract(data,'$.ingredient_id')=? LIMIT 1",outlet,row.ingredient_id).first()
     check(!any&&operations.filter(o=>o.table==='stock_movements'&&o.type==='upsert'&&o.row.ingredient_id===row.ingredient_id).length===1&&!operations.some(o=>o.table==='transactions'),409,'opening_stock_once')
+    const historic=await stmt(db,`SELECT coalesce(sum(json_extract(i.value,'$.qty')*json_extract(r.value,'$.qty')),0) n
+      FROM repo_rows t,json_each(t.data,'$.items') i,json_each(i.value,'$.recipeSnapshot') r
+      WHERE t.outlet_id=? AND t.table_name='transactions' AND json_extract(t.data,'$.status')='completed' AND json_extract(r.value,'$.ingredientId')=?`,outlet,row.ingredient_id).first()
+    // The first physical count is today’s remaining stock, not stock before
+    // sales. Include prior consumption in the opening movement, without a
+    // purchase or P&L entry. Require an explicit physical-count audit marker.
+    if(historic.n>0){
+     const count=/^\[SALDO AWAL\] FISIK — hitung=([^;]+); pemakaian=([^;]+)(?:; |$)/.exec(row.note)
+     check(count&&Number.isFinite(Number(count[1]))&&Number(count[1])>=0&&near(Number(count[2]),historic.n)&&near(row.qty,Number(count[1])+historic.n),409,'opening_count_reconciliation_required')
+    }
+
    }else if(master)check(await opening(row.ingredient_id),409,'opening_stock_required')
    if(row.type==='opname'){
     check(near(row.unit_cost,ingredient.cost_per_unit),409,'opname_cost_stale')
@@ -129,26 +140,17 @@ export async function validateMutation(db,outlet,operations,key,{master=false,pr
     const m=await next('menu_items',item.id)
     check(m&&(!pre?m.active===true&&m.price===item.price:true),409,'menu_price_or_status_stale')
     check(item.recipeSnapshot.length===m.recipe.length,409,'recipe_snapshot_mismatch')
-    if(master){check(m.recipe.length>0,409,'master_bom_required');for(const line of m.recipe)check(await opening(line.ingredientId),409,'opening_stock_required')}
     for(const line of m.recipe){
      const snap=item.recipeSnapshot.find(l=>l.ingredientId===line.ingredientId),ing=await next('ingredients',line.ingredientId)
      check(snap&&ing&&near(snap.qty,line.qty)&&near(snap.unitCost,ing.cost_per_unit),409,'recipe_snapshot_mismatch')
-     if(production)demand.set(line.ingredientId,(demand.get(line.ingredientId)??0)+item.qty*snap.qty)
     }
    }
   }
  }
- if(production&&demand.size){
-  // Consume only previously committed physical stocks; no same-commit adjustment
-  // can conceal a shortage. Revision trigger protects concurrent snapshots.
-  check(!operations.some(o=>o.table==='stock_movements'),409,'stock_movement_separate_from_sale')
-  const requested=JSON.stringify([...demand.entries()].map(([ingredient_id,qty])=>({ingredient_id,qty})))
-  const rows=await stmt(db,`WITH wanted AS (SELECT json_extract(value,'$.ingredient_id') ingredient_id,json_extract(value,'$.qty') qty FROM json_each(?)),
-   stock AS (SELECT json_extract(data,'$.ingredient_id') ingredient_id,SUM(json_extract(data,'$.qty')) qty FROM repo_rows WHERE outlet_id=? AND table_name='stock_movements' GROUP BY 1),
-   used AS (SELECT json_extract(r.value,'$.ingredientId') ingredient_id,SUM(json_extract(i.value,'$.qty')*json_extract(r.value,'$.qty')) qty FROM repo_rows t,json_each(t.data,'$.items') i,json_each(i.value,'$.recipeSnapshot') r WHERE t.outlet_id=? AND t.table_name='transactions' AND json_extract(t.data,'$.status')='completed' GROUP BY 1)
-   SELECT wanted.ingredient_id,wanted.qty,coalesce(stock.qty,0)-coalesce(used.qty,0) available FROM wanted LEFT JOIN stock USING(ingredient_id) LEFT JOIN used USING(ingredient_id)`,requested,outlet,outlet).all()
-  check(rows.results.length===demand.size&&rows.results.every(x=>Number.isFinite(x.available)&&Number.isFinite(x.qty)&&x.qty-x.available<=1e-6),409,'insufficient_stock')
- }
+ // Sales may legitimately overdraw book stock. Keep stock corrections separate
+ // from the sale and preserve exact recipe snapshots and revision checks above.
+ if(production&&operations.some(o=>o.table==='transactions'&&o.type==='upsert'&&!cache.get('transactions:'+o.row.id))&&operations.some(o=>o.table==='stock_movements'))
+  check(false,409,'stock_movement_separate_from_sale')
  const oldCash=await doc('cash_movements',false)
  for(const movement of (await doc('cash_movements')).slice(oldCash.length)){
   const shift=await next('shifts',movement.shiftId)

@@ -252,7 +252,7 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
   const subtotal = useMemo(() => cart.reduce((sum, line) => sum + line.price * line.qty, 0), [cart])
   const unopenedCart = useMemo(()=>isMasterDataset?missingOpeningIngredients(store,cart):[],[store,cart,isMasterDataset])
   const missingBomCart=useMemo(()=>isMasterDataset?incompleteRecipeMenus(store,cart):[],[store,cart,isMasterDataset])
-  const insufficientCart=useMemo(()=>import.meta.env.VITE_PRODUCTION_POS==='1'?insufficientStockIngredients(store,cart):[],[store,cart])
+  const insufficientCart=useMemo(()=>isMasterDataset?insufficientStockIngredients(store,cart):[],[store,cart,isMasterDataset])
   const quickCashAmounts = useMemo(() => cashQuickAmounts(subtotal), [subtotal])
   const cashValue = Number(cash)
   const canPayCash = payment !== 'Cash' || (cash.trim() !== '' && Number.isSafeInteger(cashValue) && cashValue >= subtotal)
@@ -414,9 +414,6 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
   const finish = (label = 'Transaksi tersimpan • struk tersedia di riwayat') => {
     if (pendingCommitRef.current) { void postCommit(); return }
     if (!activeShift || cart.length === 0) return
-    if(missingBomCart.length){setCommitError('Lengkapi resep menu dahulu: '+missingBomCart.join(', '));return}
-    if(unopenedCart.length){setCommitError('Catat saldo awal bahan terlebih dahulu: '+unopenedCart.join(', '));return}
-    if(insufficientCart.length){setCommitError('Stok tidak cukup: '+insufficientCart.join(', ')+'. Jangan terima pembayaran ulang.');return}
     const paymentMethod: PaymentMethod = isDeliveryChannel ? 'Unpaid' : payment
     if (!Number.isSafeInteger(subtotal) || subtotal < 0) {
       setCommitError('Total rupiah tidak valid. Periksa harga dan jumlah menu.')
@@ -453,8 +450,6 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
     if (pendingCommitRef.current) { void postCommit(); return }
     if (!activeShift || !cart.length) { setCommitError('Buka shift dan pilih menu terlebih dahulu.'); return }
     const dpAmount = dp.trim() === '' ? 0 : Number(dp)
-    if(missingBomCart.length){setCommitError('Lengkapi resep menu dahulu: '+missingBomCart.join(', '));return}
-    if(dpAmount>0&&unopenedCart.length){setCommitError('Catat saldo awal bahan sebelum menerima DP: '+unopenedCart.join(', '));return}
     if (!Number.isSafeInteger(dpAmount) || dpAmount < 0 || dpAmount > subtotal) {
       setCommitError('DP harus berupa rupiah utuh antara nol dan total pesanan.'); return
     }
@@ -474,12 +469,6 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
     if (pendingCommitRef.current) { void postCommit(); return }
     if (!activeShift) { setModal('open-shift'); return }
     if (order.status !== 'draft' && order.status !== 'dp_received') return
-    const missingBom=isMasterDataset?incompleteRecipeMenus(store,order.items):[]
-    if(missingBom.length){setCommitError('Lengkapi resep menu dahulu: '+missingBom.join(', '));return}
-    const unopened=isMasterDataset?missingOpeningIngredients(store,order.items):[]
-    if(unopened.length){setCommitError('Catat saldo awal bahan dahulu: '+unopened.join(', '));return}
-    const shortage=import.meta.env.VITE_PRODUCTION_POS==='1'?insufficientStockIngredients(store,order.items):[]
-    if(shortage.length){setCommitError('Stok tidak cukup: '+shortage.join(', '));return}
     try {
       const transaction: Transaction = { id: createId(), number: `POS-${store.nextTransactionNumber}`, createdAt: new Date().toISOString(),
         orderType: order.orderType, paymentMethod: order.paymentMethod, items: snapshotCartItems(order.items, store.menus, store.ingredients),
@@ -630,7 +619,7 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
         <div className="order-head"><button className="mobile-cart-back" type="button" aria-label="Kembali ke menu" onClick={() => setMobileCartOpen(false)}><ChevronRight size={20} aria-hidden="true" /><span>Menu</span></button><div className="order-title"><span className="eyebrow">TRANSAKSI #{store.nextTransactionNumber}</span><h2>Keranjang</h2></div><div className="order-head-actions"><button className="held-btn icon-only" onClick={() => setModal('preorder-list')} aria-label="Daftar pre-order" title="Daftar pre-order"><Package size={17} />{store.preOrders.filter((item) => item.status !== 'completed' && item.status !== 'cancelled').length > 0 && <span className="held-count">{store.preOrders.filter((item) => item.status !== 'completed' && item.status !== 'cancelled').length}</span>}</button><button className="held-btn icon-only" onClick={() => setModal('held-orders')} aria-label="Pesanan ditahan" title="Pesanan ditahan"><img src="/icons/held.svg" alt="" />{held.length > 0 && <span className="held-count">{held.length}</span>}</button></div></div>
         <div className="order-types"><div className="order-type-label"><span>Tipe pesanan</span><b>{orderType === "Takeaway" ? "Bungkus" : orderType === "Dine in" ? "Makan di sini" : orderType}</b></div><div className="type-grid" role="group" aria-label="Tipe pesanan">{orderTypes.map((type) => <button key={type} className={orderType === type ? 'type-btn active' : 'type-btn'} onClick={() => setOrderType(type)} aria-label={type} aria-pressed={orderType === type} title={type}><img src={orderIcons[type]} alt="" /><span>{type === "Takeaway" ? "Bungkus" : type === "Dine in" ? "Makan sini" : type}</span></button>)}</div></div>
         {!activeShift ? <div className="empty-cart"><div className="empty-icon"><Banknote /></div><strong>Shift belum dibuka</strong><span>Buka shift terlebih dahulu untuk mulai menerima transaksi</span><button className="checkout-btn open-shift-inline" onClick={() => setModal('open-shift')}>Buka shift</button></div> : cart.length === 0 ? <div className="empty-cart"><div className="empty-icon"><ShoppingBag /></div><strong>Keranjang masih kosong</strong><span>Pilih menu untuk mulai membuat pesanan</span></div> : <div className="cart-list" role="region" aria-label="Daftar item keranjang" tabIndex={0}>{cart.map((line) => <div className="cart-line" key={line.id}><div className="cart-thumb"><MenuThumb name={line.name} emoji={line.emoji} imageUrl={line.imageUrl} /></div><div className="cart-detail"><strong>{line.name}</strong><span>{money(line.price)}</span></div><div className="qty"><button onClick={() => update(line.id, -1)} aria-label={`Kurangi ${line.name}`}><span aria-hidden="true">−</span></button><b aria-label={`Jumlah ${line.name}`}>{line.qty}</b><button onClick={() => update(line.id, 1)} aria-label={`Tambah ${line.name}`}><span aria-hidden="true">+</span></button></div><b className="line-total">{money(line.price * line.qty)}</b></div>)}</div>}
-        <div className="order-footer"><div className="totals"><span>Subtotal <b>{money(subtotal)}</b></span><span>Diskon <b>—</b></span><div><strong>Total</strong><strong className="total-price">{money(subtotal)}</strong></div></div><button className="checkout-btn" disabled={!cart.length || !activeShift||insufficientCart.length>0} onClick={() => { if(missingBomCart.length){requestOwnerAccess('menu');return} if(unopenedCart.length){requestOwnerAccess('stok');return} setCash(''); setCashPresetSelected(false); setQrisConfirmed(false); setQrisAmount(String(subtotal)); setQrisReference(''); setCommitError(''); setModal('checkout') }}>{missingBomCart.length?'Lengkapi resep':unopenedCart.length?'Catat saldo awal':insufficientCart.length?'Stok tidak cukup':'Proses pesanan'} <ChevronRight size={18} /></button>{missingBomCart.length>0&&<p className="master-opening-cart-note" role="status">HPP belum lengkap: {missingBomCart.slice(0,3).join(', ')}{missingBomCart.length>3?'…':''}.</p>}{unopenedCart.length>0&&<p className="master-opening-cart-note" role="status">{unopenedCart.length} bahan belum punya saldo awal: {unopenedCart.slice(0,3).join(', ')}{unopenedCart.length>3?'…':''}.</p>}{insufficientCart.length>0&&<p className="master-opening-cart-note" role="status">Stok tidak cukup: {insufficientCart.slice(0,3).join(', ')}{insufficientCart.length>3?'…':''}. Kurangi pesanan atau catat pembelian aktual.</p>}<div className="quick-actions"><button onClick={() => { if (!activeShift) { setModal('open-shift'); return } if (cart.length) { const heldOrder: HeldOrder = { id: createId(), createdAt: new Date().toISOString(), items: cart.map(persistCartLine), orderType }; setStore((current) => ({ ...current, heldOrders: [...current.heldOrders, heldOrder] })); setCart([]); setMessage('Pesanan ditahan') } }}><Receipt size={16} /> Tahan pesanan</button><button onClick={() => { if (!activeShift) { setModal('open-shift'); return } setPrintPreOrderAfterSave(store.settings.printer.autoPrint); setModal('preorder') }}><Package size={16} /> Pre-order + DP</button></div></div>
+        <div className="order-footer"><div className="totals"><span>Subtotal <b>{money(subtotal)}</b></span><span>Diskon <b>—</b></span><div><strong>Total</strong><strong className="total-price">{money(subtotal)}</strong></div></div><button className="checkout-btn" disabled={!cart.length || !activeShift} onClick={() => { setCash(''); setCashPresetSelected(false); setQrisConfirmed(false); setQrisAmount(String(subtotal)); setQrisReference(''); setCommitError(''); setModal('checkout') }}>Proses pesanan <ChevronRight size={18} /></button>{(missingBomCart.length>0||unopenedCart.length>0||insufficientCart.length>0)&&<p className="master-opening-cart-note sale-stock-warning" role="status">{[missingBomCart.length?missingBomCart.length+' menu tanpa HPP':null,unopenedCart.length?unopenedCart.length+' bahan belum dihitung':null,insufficientCart.length?insufficientCart.length+' bahan kurang':null].filter(Boolean).join(' · ')}. Penjualan tetap bisa diproses.</p>}<div className="quick-actions"><button onClick={() => { if (!activeShift) { setModal('open-shift'); return } if (cart.length) { const heldOrder: HeldOrder = { id: createId(), createdAt: new Date().toISOString(), items: cart.map(persistCartLine), orderType }; setStore((current) => ({ ...current, heldOrders: [...current.heldOrders, heldOrder] })); setCart([]); setMessage('Pesanan ditahan') } }}><Receipt size={16} /> Tahan pesanan</button><button onClick={() => { if (!activeShift) { setModal('open-shift'); return } setPrintPreOrderAfterSave(store.settings.printer.autoPrint); setModal('preorder') }}><Package size={16} /> Pre-order + DP</button></div></div>
       </aside>
     </main>
     <div className="mobile-cart-dock">
@@ -643,7 +632,11 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
     {modal === 'checkout' && <Dialog eyebrow={`CHECKOUT • ${orderType.toUpperCase()}`} heading="Pilih pembayaran" onClose={closeCommitDialog} fitVisualViewport>
       <p className="modal-muted">Total yang harus dibayar</p>
       <div className="modal-total">{money(subtotal)}</div>
-      <div className="checkout-tender-scroll"><fieldset className="commit-fields" disabled={commitLocked}>
+      <div className="checkout-tender-scroll">{(missingBomCart.length>0||unopenedCart.length>0||insufficientCart.length>0)&&<div className="sale-stock-warning master-opening-cart-note" role="status">
+        {missingBomCart.length>0&&<div>HPP belum lengkap: {missingBomCart.join(', ')}. Tidak ada pengurangan bahan untuk menu tanpa resep.</div>}
+        {unopenedCart.length>0&&<div>Saldo awal belum dihitung: {unopenedCart.join(', ')}. Pemakaian resep tetap dicatat.</div>}
+        {insufficientCart.length>0&&<div>Stok kurang: {insufficientCart.join(', ')}. Stok sistem dapat menjadi minus; koreksi melalui pembelian/opname.</div>}
+        </div>}<fieldset className="commit-fields" disabled={commitLocked}>
         {isDeliveryChannel ? <>
           <p className="modal-muted">{orderType} dicatat sebagai kanal pesanan. Tidak ada pembayaran di aplikasi.</p>
           <label className="cash-field"><span>Catatan pesanan (opsional)</span><textarea className="cash-input note-input" value={deliveryNote} onChange={(e) => setDeliveryNote(e.target.value)} /></label>

@@ -81,19 +81,16 @@ try{
  current={...current,shifts:[shift],settings:{...current.settings,printer:{...current.settings.printer,autoPrint:true}},auditLog:[...current.auditLog,{id:'open-shift',createdAt:at,action:'shift_open',detail:'Synthetic open shift'}]};await driver.save(current)
  const makeSale=(id,n,method,qty,paid,note)=>({id,number:'POS-'+n,createdAt:at,orderType:'Takeaway',paymentMethod:method,items:snapshotCartItems([{...current.menus[0],qty}],current.menus,current.ingredients),subtotal:20000*qty,paidAmount:paid,change:method==='Cash'?paid-20000*qty:0,status:'completed',shiftId:shift.id,note})
  const withSale=(tx)=>({...current,transactions:[...current.transactions,tx],nextTransactionNumber:current.nextTransactionNumber+1,auditLog:[...current.auditLog,{id:'audit-'+tx.id,createdAt:at,action:'sale',detail:tx.number+(tx.paymentMethod==='QRIS'?' QRIS manual terkonfirmasi':' Cash')}]})
- const unknown=makeSale('unknown-stock',1,'Cash',1,20000)
- await assert.rejects(()=>driver.save(withSale(unknown)),e=>e.code==='opening_stock_required')
  const opening=(note)=>({...current,stockMovements:current.ingredients.map(i=>({id:'opening-'+i.id,ingredientId:i.id,createdAt:at,type:'adjustment',qty:100,totalCost:0,note})),auditLog:[...current.auditLog,...current.ingredients.map(i=>({id:'audit-opening-'+i.id,createdAt:at,action:'adjustment',detail:'Saldo awal fisik '+i.name}))]})
  await assert.rejects(()=>driver.save(opening('[SALDO AWAL] UJI STAGING — 100')),e=>e.code==='physical_opening_required')
  const physical=opening('[SALDO AWAL] FISIK');await driver.save(physical);current=physical
- const empty={...makeSale('empty-bom',1,'Cash',1,20000),items:snapshotCartItems([{...current.menus.find(x=>x.id==='menu-empty'),qty:1}],current.menus,current.ingredients)}
- await assert.rejects(()=>driver.save(withSale(empty)),e=>e.code==='master_bom_required')
- console.log('PASS missing BOM refused, never treat unknown HPP as zero')
-
- const shortage=makeSale('shortage',1,'Cash',21,420000)
- const beforeShortage=await read();await assert.rejects(()=>driver.save(withSale(shortage)),e=>e.code==='insufficient_stock');assert.deepEqual(await read(),beforeShortage)
+ const wrong={...makeSale('missing-snapshot',1,'Cash',1,20000)}
+ wrong.items[0].recipeSnapshot=[]
+ const beforeWrong=await read()
+ await assert.rejects(()=>driver.save(withSale(wrong)),e=>e.code==='recipe_snapshot_mismatch')
+ assert.deepEqual(await read(),beforeWrong)
  const fake=makeSale('fake',1,'Cash',1,20000,'DATA DUMMY');await assert.rejects(()=>driver.save(withSale(fake)),e=>e.code==='simulation_record_forbidden')
- console.log('PASS uncounted stock, fake test opening, insufficient stock and simulation sale all refused without mutation')
+ console.log('PASS fake opening, incomplete snapshot for a defined BOM and simulation sale refused without mutation')
  // Two devices, same revision. First durable sale wins; stale concurrent sale cannot deduct again.
  const otherOutbox={read:async()=>null,write:async()=>{}}
  const stale=await openD1Driver({standaloneSession:true,fetcher:fetcher(true),outbox:otherOutbox})
@@ -161,20 +158,48 @@ try{
  const preSale={...makeSale('pre-sale',3,'Cash',18,360000),paidAmount:0,change:0,note:'Pre-order Synthetic'}
  const processing={...withSale(preSale),preOrders:[{...pre,status:'processing',transactionId:preSale.id}]}
  const draftBefore=await read()
- await assert.rejects(()=>driver.save(processing),e=>e.code==='insufficient_stock')
- assert.deepEqual(await read(),draftBefore)
- console.log('PASS preorder processing shortage rejects before stock or transaction mutation')
+ await driver.save(processing);current=processing
+ const processed=await read()
+ assert.equal(processed.store.transactions.length,draftBefore.store.transactions.length+1)
+ assert.equal(processed.store.preOrders[0].status,'processing')
+ assert.equal(inventoryRows(processed.store.ingredients,processed.store.menus,processed.store.transactions,processed.store.stockMovements).find(r=>r.ingredientId==='spice').stock,-5)
+ console.log('PASS preorder processing allowed with negative stock; exact historical usage retained')
  const hugeIngredient={id:'large-ing',name:'Large synthetic',category:'Bahan',unit:'g',costPerUnit:0,purchaseUnit:'pack',purchasePrice:0,usagePerPurchaseUnit:1,minStock:0}
  const hugeMenu={id:'large-menu',name:'Large synthetic menu',category:'Paket',price:1000,emoji:'🍗',active:true,recipe:[{ingredientId:hugeIngredient.id,qty:500000000.005}]}
  const catalog={...current,ingredients:[...current.ingredients,hugeIngredient],menus:[...current.menus,hugeMenu]}
  await driver.save(catalog);current=catalog
  const largeOpening={...current,stockMovements:[...current.stockMovements,{id:'opening-large',ingredientId:hugeIngredient.id,createdAt:at,type:'adjustment',qty:1000000000,totalCost:0,note:'[SALDO AWAL] FISIK'}],auditLog:[...current.auditLog,{id:'large-opening-audit',createdAt:at,action:'adjustment',detail:'Saldo awal fisik synthetic'}]}
  await driver.save(largeOpening);current=largeOpening
- const largeSale={...makeSale('large-sale',3,'Cash',2,2000),items:snapshotCartItems([{...hugeMenu,qty:2}],current.menus,current.ingredients),subtotal:2000,paidAmount:2000,change:0}
+ const largeSale={...makeSale('large-sale',4,'Cash',2,2000),items:snapshotCartItems([{...hugeMenu,qty:2}],current.menus,current.ingredients),subtotal:2000,paidAmount:2000,change:0}
  const largeBefore=await read()
- await assert.rejects(()=>driver.save(withSale(largeSale)),e=>e.code==='insufficient_stock')
- assert.deepEqual(await read(),largeBefore)
- console.log('PASS large 1e9 unit balance still rejects 0.01 unit shortage, no proportional tolerance leak')
+ await driver.save(withSale(largeSale));current=(await read()).store
+ assert.equal(current.transactions.length,largeBefore.store.transactions.length+1)
+ assert.ok(Math.abs(inventoryRows(current.ingredients,current.menus,current.transactions,current.stockMovements).find(r=>r.ingredientId==='large-ing').stock+0.01)<1e-6)
+ // A recipe-free sale changes revenue, not recorded stock; later BOM edits can't change its history.
+ const empty={...makeSale('empty-bom',5,'Cash',1,20000),items:snapshotCartItems([{...current.menus.find(x=>x.id==='menu-empty'),qty:1}],current.menus,current.ingredients)}
+ const beforeEmpty=await read()
+ await driver.save(withSale(empty));current=(await read()).store
+ const rows=state=>inventoryRows(state.ingredients,state.menus,state.transactions,state.stockMovements).map(r=>[r.ingredientId,r.stock])
+ assert.deepEqual(rows(current),rows(beforeEmpty.store))
+ assert.deepEqual(current.transactions.find(t=>t.id===empty.id).items[0].recipeSnapshot,[])
+ assert.equal(current.transactions.find(t=>t.id===empty.id).paidAmount,20000)
+ console.log('PASS empty BOM cash sale persists; no invented stock or historical BOM')
+ const lateIngredient={...hugeIngredient,id:'late-ing',name:'Late counted',costPerUnit:1000}
+ const lateMenu={...hugeMenu,id:'late-menu',name:'Late menu',recipe:[{ingredientId:lateIngredient.id,qty:2}]}
+ await driver.save({...current,ingredients:[...current.ingredients,lateIngredient],menus:[...current.menus,lateMenu]})
+ current=(await read()).store
+ const lateSale={...makeSale('late-sale',6,'QRIS',1,1000,'QRIS dikonfirmasi manual'),items:snapshotCartItems([{...lateMenu,qty:1}],current.menus,current.ingredients),subtotal:1000,paidAmount:1000,change:0}
+ await driver.save(withSale(lateSale));current=(await read()).store
+ assert.equal(rows(current).find(r=>r[0]==='late-ing')[1],-2)
+ const lateOpen=(qty,note)=>({...current,stockMovements:[...current.stockMovements,{id:'late-opening',ingredientId:'late-ing',createdAt:at,type:'adjustment',qty,totalCost:0,note}],auditLog:[...current.auditLog,{id:'late-audit',createdAt:at,action:'adjustment',detail:'Hitung fisik'}]})
+ const beforeLate=await read()
+ await assert.rejects(()=>driver.save(lateOpen(3,'[SALDO AWAL] FISIK')),e=>e.code==='opening_count_reconciliation_required')
+ assert.deepEqual(await read(),beforeLate)
+ await driver.save(lateOpen(5,'[SALDO AWAL] FISIK — hitung=3; pemakaian=2'));current=(await read()).store
+ assert.equal(rows(current).find(r=>r[0]==='late-ing')[1],3)
+ assert.equal(current.stockMovements.find(m=>m.id==='late-opening').totalCost,0)
+ console.log('PASS QRIS with uncounted stock, first physical count reconciles prior use; no double deduction')
+
 
 
  console.log('PASS synthetic physical opening + cash2×20k + QRIS1×20k, lost D1 ACK replay exactly one sale, QRIS unconfirmed denied, paid total60000/HPP24375/gross35625/cash40000/shift140000, stock97/94/85')
