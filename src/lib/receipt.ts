@@ -182,7 +182,7 @@ export function buildPreOrderReceiptText(order:PreOrder, branding:ReceiptBrandin
   if(order.dp>0)add('Metode DP: '+(order.paymentMethod==='QRIS'?'QRIS manual':order.paymentMethod==='Unpaid'?'Belum dibayar':order.paymentMethod))
   if(inactive){add(order.status==='cancelled'?'STATUS: DIBATALKAN':`STATUS TRANSAKSI: ${linked?.status==='refunded'?'REFUND':'VOID'}`);add('Bukan bukti lunas. Periksa pengembalian dana.')}
   else if(settled){pair('PELUNASAN',money(Math.max(0,order.total-order.dp)));pair('SISA',money(0));if(order.total>order.dp)add('Metode pelunasan: '+(order.paymentMethod==='QRIS'?'QRIS manual':order.paymentMethod));add('STATUS: LUNAS TERCATAT')}
-  else if(order.status==='completed'){add('STATUS: PERLU VERIFIKASI');add('Referensi penjualan belum valid.')}
+  else if((order.status==='completed'||order.status==='processing')&&!validLink){add('STATUS: PERLU VERIFIKASI');add('Referensi penjualan belum valid.')}
   else {pair('SISA',money(Math.max(0,order.total-order.dp)));add(order.status==='processing'?'STATUS: DIPROSES':order.status==='dp_received'?'STATUS: DP DITERIMA':'STATUS: PESANAN DICATAT');add(order.dp===0?'Belum ada DP. Bukan bukti bayar.':order.dp===order.total?'DP penuh; bukan struk penjualan.':'Bukti DP, bukan bukti lunas.');if(order.paymentMethod==='QRIS'&&order.dp>0)add('QRIS dicatat manual')}
   rows.push(line);for(const v of config.footer.split('\n'))for(const part of wrapLine(clean(v),width))rows.push(alignLine(part,width,config.footerAlign))
   return rows.join('\n')

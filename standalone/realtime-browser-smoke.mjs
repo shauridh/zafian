@@ -172,5 +172,38 @@ try{
  const settledReceipt=await pageB.evaluate(()=>atob(window.prints[3].payloads[0]));assert.match(settledReceipt,/BUKTI PELUNASAN PRE-ORDER/);assert.match(settledReceipt,/SISA\s+Rp0/);assert.match(settledReceipt,/LUNAS TERCATAT/)
  assert.equal((await getStore()).revision,beforeSettledPrint)
  console.log('PASS actual preorder booking with DP prints only after saved; failed print does not retry; reprint read-only; settlement receipt correct')
+ // Void/refund between processing and settlement: use the real Worker from A,
+ // leave B's pre-order list open, and attempt direct settlement at latest revision.
+ const mutate=async(next,prev,revision)=>{
+  const body={requestId:crypto.randomUUID(),expectedRevision:revision,operations:await planD1Commit('blank',next,prev,new Date().toISOString())}
+  return await page.evaluate(async body=>{const r=await fetch('/api/d1/commit',{method:'POST',headers:{'Content-Type':'application/json','X-Sabana-Client':'standalone-v1'},body:JSON.stringify(body)});return {status:r.status,body:await r.json()}},body)
+ }
+ for(const [method,invalidStatus] of [['Cash','cancelled'],['QRIS','refunded']]){
+  current=await getStore();const m=current.store.menus[0],stamp=new Date().toISOString()
+  const order={id:'guard-'+method,customerName:'Guard '+method,createdAt:stamp,pickupAt:'2027-01-01T10:00',items:[{id:m.id,name:m.name,category:m.category,price:m.price,qty:1}],orderType:'Takeaway',total:20000,dp:10000,paymentMethod:method,status:'dp_received'}
+  await commit({...current.store,preOrders:[...current.store.preOrders,order],auditLog:[...current.store.auditLog,{id:'guard-create-'+method,createdAt:stamp,action:'preorder',detail:'DP synthetic'+(method==='QRIS'?' • QRIS manual terkonfirmasi':'')}]},current.store,current.revision)
+  const row=pageB.locator('.preorder-receipt-row').filter({hasText:order.customerName})
+  await row.getByRole('button',{name:'Mulai proses',exact:true}).click({timeout:15000})
+  await row.getByRole('button',{name:'Pelunasan',exact:true}).waitFor()
+  current=await getStore();const stored=current.store.preOrders.find(p=>p.id===order.id),linked=current.store.transactions.find(t=>t.id===stored.transactionId)
+  assert.equal(linked.status,'completed')
+  const reason='[stok kembali] '+(method==='QRIS'?'[refund QRIS manual] ':'')+'Synthetic void-before-settlement'
+  const voidSale={...linked,status:invalidStatus,statusReason:reason,statusChangedAt:new Date().toISOString()}
+  await commit({...current.store,transactions:current.store.transactions.map(t=>t.id===linked.id?voidSale:t),auditLog:[...current.store.auditLog,{id:'guard-void-'+method,createdAt:new Date().toISOString(),action:invalidStatus==='refunded'?'refund':'void',detail:linked.number+' '+reason}]},current.store,current.revision)
+  const guarded=await getStore()
+  const rejected=await mutate({...guarded.store,preOrders:guarded.store.preOrders.map(p=>p.id===order.id?{...p,status:'completed'}:p),cashMovements:method==='Cash'?[...guarded.store.cashMovements,{id:'guard-cash',createdAt:new Date().toISOString(),type:'in',amount:10000,note:'Pelunasan '+order.customerName,shiftId:shift.id}]:guarded.store.cashMovements,auditLog:[...guarded.store.auditLog,{id:'guard-settle-'+method,createdAt:new Date().toISOString(),action:'preorder',detail:'Pelunasan '+order.customerName+(method==='QRIS'?' • QRIS manual terkonfirmasi':'')}]},guarded.store,guarded.revision)
+  assert.equal(rejected.status,409,JSON.stringify(rejected));assert.equal(rejected.body.error,'preorder_sale_inactive')
+  assert.deepEqual(await getStore(),guarded)
+  await row.getByText(invalidStatus==='refunded'?'Transaksi refund':'Transaksi void',{exact:false}).waitFor({timeout:15000})
+  assert.equal(await row.getByRole('button',{name:'Pelunasan',exact:true}).count(),0)
+  assert.equal(await row.getByText('Dana QRIS telah dicek di kanal merchant.').count(),0)
+  const count=await pageB.evaluate(()=>window.prints.length)
+  await row.getByRole('button',{name:/Cetak bukti PO-/}).click()
+  await pageB.waitForFunction(n=>window.prints.length===n+1,count)
+  const invalidReceipt=await pageB.evaluate(()=>atob(window.prints.at(-1).payloads[0]))
+  assert.match(invalidReceipt,invalidStatus==='refunded'?/REFUND/:/VOID/);assert.doesNotMatch(invalidReceipt,/LUNAS TERCATAT/)
+  assert.deepEqual(await getStore(),guarded)
+  console.log('PASS '+method+' '+invalidStatus+' after processing: server rejects settlement at latest revision, no cash/order writes; UI removes pay action, reprint correctly not paid')
+ }
  await contextB.close()
 }finally{await browser?.close();await mf.dispose();rmSync(tmp,{recursive:true,force:true})}

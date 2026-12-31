@@ -40,7 +40,12 @@ export async function validateMutation(db,outlet,operations,key,{master=false,pr
    else {
     check((['draft','dp_received'].includes(p.status)&&n.status==='processing')||(p.status==='processing'&&n.status==='completed'&&n.transactionId===p.transactionId),409,'invalid_preorder_transition')
     if(n.status==='processing'){const sale=map.get('transactions:'+n.transactionId);check(sale?.type==='upsert'&&!await prior('transactions',n.transactionId),409,'preorder_sale_required')}
-    if(n.status==='completed'){audit('preorder');if(n.paymentMethod==='QRIS'&&n.total>n.dp)audit('preorder',auditManual)}
+    if(n.status==='completed'){
+     // A balance may only settle a previously recorded, still-active sale.
+     // Check both snapshots to reject even a simultaneous void in this commit.
+     check(n.transactionId&& (await prior('transactions',n.transactionId))?.status==='completed'&& (await next('transactions',n.transactionId))?.status==='completed',409,'preorder_sale_inactive')
+     audit('preorder');if(n.paymentMethod==='QRIS'&&n.total>n.dp)audit('preorder',auditManual)
+    }
    }
   }
   for(const p of newPre.filter(p=>!oldPre.some(o=>o.id===p.id))){

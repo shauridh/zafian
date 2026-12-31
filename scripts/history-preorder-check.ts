@@ -24,5 +24,7 @@ const draft=buildPreOrderReceiptText({...order,dp:0,status:'draft'},cfg);assert.
 const linked={...tx('200','2026-12-31T10:00:00Z'),id:'sale'};const settled=buildPreOrderReceiptText({...order,status:'completed',transactionId:'sale'},cfg,linked);assert.match(settled,/PELUNASAN\s+Rp30\.000/);assert.match(settled,/SISA\s+Rp0/);assert.match(settled,/STATUS: LUNAS TERCATAT/)
 const refund=buildPreOrderReceiptText({...order,status:'completed',transactionId:'sale'},cfg,{...linked,status:'refunded'});assert.match(refund,/REFUND/);assert.doesNotMatch(refund,/LUNAS TERCATAT/)
 const missing=buildPreOrderReceiptText({...order,status:'completed',transactionId:'missing'},cfg);assert.match(missing,/PERLU VERIFIKASI/);assert.doesNotMatch(missing,/LUNAS TERCATAT/)
+const missingProcessing=buildPreOrderReceiptText({...order,status:'processing',transactionId:'missing'},cfg);assert.match(missingProcessing,/PERLU VERIFIKASI/);assert.doesNotMatch(missingProcessing,/LUNAS TERCATAT|STATUS: DIPROSES/)
+const voidProcessing=buildPreOrderReceiptText({...order,status:'processing',transactionId:'sale'},cfg,{...linked,status:'cancelled'});assert.match(voidProcessing,/VOID/);assert.doesNotMatch(voidProcessing,/LUNAS TERCATAT/)
 assert.equal(JSON.stringify(order),JSON.stringify({...order}))
 console.log('PASS WIB year boundary, combined filters, invalid date, pure read-only search; preorder DP/draft/settled/refund/missing reference, 58mm width and stable receipt ID')
