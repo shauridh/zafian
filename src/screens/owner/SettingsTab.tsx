@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { Bluetooth, DatabaseBackup, LogOut, Printer, RefreshCw, Save, Smartphone, Store, SwatchBook, Unplug } from 'lucide-react'
 
 import type { AppSettings, ReceiptAlign, ReceiptFontSize, ThemeMode } from '../../domain/settings'
@@ -16,7 +16,7 @@ import { buildTestReceiptText, printOutcomeMessage, printTestReceiptPreferred } 
 import type { OwnerTabProps } from './types'
 import { Field, FieldGroup } from './ui'
 
-export function SettingsTab({ store, setStore, notify, goTab, isMasterDataset=false }: OwnerTabProps) {
+export function SettingsTab({ store, setStore, notify, goTab, onSyncGuard,saveCloudSettings,settingsLocked,settingsPosting,settingsError,discardCloudSettings,isMasterDataset=false }: OwnerTabProps) {
   const [businessName, setBusinessName] = useState(store.settings.businessName)
   const [outletName, setOutletName] = useState(store.settings.outletName)
   const [outletPhone, setOutletPhone] = useState(store.settings.outletPhone)
@@ -37,7 +37,12 @@ export function SettingsTab({ store, setStore, notify, goTab, isMasterDataset=fa
   const [pwa, setPwa] = useState<PwaStatus>(() => getPwaStatus())
   const online = isOnlineMode()
 
-  useEffect(() => { setTheme(store.settings.theme) }, [store.settings.theme])
+  const hydrate=(s:AppSettings)=>{
+    setBusinessName(s.businessName);setOutletName(s.outletName);setOutletPhone(s.outletPhone);setReceiptFooter(s.receiptFooter);setReceiptPromo(s.receiptPromo);setTheme(s.theme)
+    setDeviceName(s.printer.deviceName);setPaperWidth(s.printer.paperWidth);setAutoPrint(s.printer.autoPrint);setHeaderAlign(s.printer.headerAlign);setFooterAlign(s.printer.footerAlign);setFontSize(s.printer.fontSize);setShowOrderType(s.printer.showOrderType);setShowPaymentDetail(s.printer.showPaymentDetail);setCopies(s.printer.copies)
+  }
+  // Don't replace an edited draft with an intermediate cloud snapshot during save.
+  useLayoutEffect(()=>{if(!settingsLocked)hydrate(store.settings)},[store.settings,settingsLocked])
   useEffect(() => {
     void hydratePwaStatus()
     return subscribePwaStatus(setPwa)
@@ -58,6 +63,8 @@ export function SettingsTab({ store, setStore, notify, goTab, isMasterDataset=fa
     || showOrderType !== store.settings.printer.showOrderType
     || showPaymentDetail !== store.settings.printer.showPaymentDetail
     || copies !== store.settings.printer.copies
+
+  useLayoutEffect(()=>{onSyncGuard?.(dirty||Boolean(settingsLocked)||printerBusy);return()=>onSyncGuard?.(false)},[dirty,settingsLocked,printerBusy,onSyncGuard])
 
   const receiptLayout = {
     businessName,
@@ -98,6 +105,7 @@ export function SettingsTab({ store, setStore, notify, goTab, isMasterDataset=fa
         copies,
       },
     }
+    if(saveCloudSettings){saveCloudSettings(settings);return}
     setStore((current) => ({
       ...current,
       settings,
@@ -114,6 +122,8 @@ export function SettingsTab({ store, setStore, notify, goTab, isMasterDataset=fa
 
   const rememberPrinter = (name: string) => {
     setDeviceName(name)
+    // Pairing is device-local; the selected name is shared only when Save is pressed.
+    if(saveCloudSettings)return
     setStore((current) => ({
       ...current,
       settings: { ...current.settings, printer: { ...current.settings.printer, deviceName: name } },
@@ -180,7 +190,7 @@ export function SettingsTab({ store, setStore, notify, goTab, isMasterDataset=fa
 
   return (
     <>
-      <div className="owner-settings-grid">
+      <fieldset className="owner-settings-grid" disabled={settingsLocked} style={{border:0,padding:0,minWidth:0,margin:0}}>
         <section className="owner-settings-card">
           <div className="owner-setting-head"><span className="owner-stat-icon"><Store size={17} /></span><div><h2>Identitas outlet</h2><p className="owner-muted">Tampil di topbar dan struk pelanggan.</p></div></div>
           <Field label="Nama usaha"><input value={businessName} onChange={(event) => setBusinessName(event.target.value)} placeholder="SABANA FRIED CHICKEN" /></Field>
@@ -332,11 +342,11 @@ export function SettingsTab({ store, setStore, notify, goTab, isMasterDataset=fa
             <span>{pwa.error || (pwa.active ? `Setelah kunjungan pertama, shell aplikasi bisa dibuka ulang tanpa jaringan. Data operasional ${online ? (import.meta.env.VITE_POS_BACKEND==='d1'?'berada di Cloudflare D1 dan butuh koneksi untuk menyimpan transaksi':'berada di Supabase dan butuh koneksi') : 'tetap tersimpan di perangkat ini'}.` : 'Aktif setelah build produksi dimuat ulang. Mode pengembangan tidak mendaftarkan service worker.')}</span>
           </div>
         </section>
-      </div>
+      </fieldset>
 
       <div className="owner-savebar">
-        <span>{dirty ? 'Ada perubahan yang belum disimpan.' : 'Semua pengaturan tersimpan.'}</span>
-        <button className="owner-primary" onClick={save} disabled={!dirty}><Save size={15} /> Simpan pengaturan</button>
+        <span role="status">{settingsError|| (settingsPosting?'Menyimpan ke cloud…':dirty?'Ada perubahan yang belum disimpan.':online?'Semua pengaturan outlet tersimpan di cloud.':'Semua pengaturan tersimpan.')}</span>
+        <button className="owner-primary" onClick={save} disabled={settingsPosting||(!dirty&&!settingsLocked)}><Save size={15} /> {settingsPosting?'Menyimpan…':settingsLocked?'Coba simpan lagi':'Simpan pengaturan'}</button>{discardCloudSettings&&<button className="owner-ghost" onClick={()=>{discardCloudSettings();hydrate(store.settings)}}>Batalkan draf</button>}
       </div>
     </>
   )

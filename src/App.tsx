@@ -5,6 +5,9 @@ import { createAndStoreBackup, ensureDailyBackup } from './lib/backup'
 import { snapshotCartItems } from './domain/inventory'
 import { wibDateInputValue } from './domain/owner-dashboard'
 import { emptyHistoryFilters, filterTransactions, historyDateError, historyFilterCount, historyWibTimestamp, type HistoryFilters } from './domain/transaction-history'
+import type { AppSettings } from './domain/settings'
+import { mergeSettings } from './domain/settings-merge'
+import { rebaseCheckout } from './domain/checkout-rebase'
 import { cashQuickAmounts, topPaidMenuIds } from './domain/cashier'
 import { createId } from './lib/id'
 import { getOnlineDriver, isOnlineMode } from './lib/online'
@@ -30,6 +33,11 @@ type OwnerScreenComponent = ComponentType<{
   onTabChange?: (tab: OwnerTab) => void
   onSyncGuard?: (blocked: boolean) => void
   syncLabel?: string
+  saveCloudSettings?: (settings:AppSettings)=>void
+  settingsLocked?: boolean
+  settingsPosting?: boolean
+  settingsError?: string
+  discardCloudSettings?: ()=>void
 }>
 
 type OrderType = 'Takeaway' | 'Dine in' | 'GoFood' | 'GrabFood' | 'ShopeeFood'
@@ -37,7 +45,7 @@ type Payment = 'Cash' | 'QRIS'
 type MenuItem = { id: string; name: string; category: string; price: number; emoji: string; imageUrl?: string }
 type CartLine = MenuItem & { qty: number }
 const persistCartLine = ({imageUrl,...line}:CartLine):CartItem=>({...line,...(imageUrl&&!/^data:image\//i.test(imageUrl)?{imageUrl}:{})})
-type PendingCommit = { next: PosStore; kind: 'checkout' | 'preorder-create' | 'preorder-start' | 'preorder-settle' | 'void'; success: string; receipt?: Transaction; preOrderReceiptId?: string }
+type PendingCommit = { next: PosStore; kind: 'checkout' | 'preorder-create' | 'preorder-start' | 'preorder-settle' | 'void' | 'settings'; settingsBase?:AppSettings; settingsDraft?:AppSettings; success: string; receipt?: Transaction; preOrderReceiptId?: string }
 const orderTypes: OrderType[] = ['Takeaway', 'Dine in', 'GoFood', 'GrabFood', 'ShopeeFood']
 const orderIcons: Record<OrderType, string> = { Takeaway: '/icons/takeaway.svg', 'Dine in': '/icons/dine-in.svg', GoFood: '/icons/gofood.svg', GrabFood: '/icons/grabfood.svg', ShopeeFood: '/icons/shopeefood.svg' }
 const d1Mode = import.meta.env.VITE_POS_BACKEND === 'd1'
@@ -67,6 +75,7 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
   const [printingReceiptId,setPrintingReceiptId]=useState<string|null>(null)
   const [receiptPrintStatuses,setReceiptPrintStatuses]=useState<Record<string,string>>({})
   const [commitError, setCommitError] = useState('')
+  const [settingsCanDiscard,setSettingsCanDiscard]=useState(false)
   const postingRef = useRef(false)
   const pendingCommitRef = useRef<PendingCommit | null>(null)
   const commitLocked = posting || commitQueued
@@ -146,7 +155,7 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
   const shiftHandover = activeShift ? handoverToOwner(activeShift, shiftCountedCash ?? shiftExpectedCash) : 0
   const shiftHandoverShort = activeShift && shiftCountedCash !== null ? cashShortAgainstFloat(activeShift, shiftCountedCash) : 0
   useEffect(() => {
-    if (lastSavedRef.current === store) return
+    if (postingRef.current || lastSavedRef.current === store) return
     let active = true
     void savePosStore(store)
       .then(() => { if (active) { lastSavedRef.current = store; setStorageError('') } })
@@ -173,7 +182,7 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
   const [syncState,setSyncState]=useState<'checking'|'synced'|'paused'|'offline'>('checking')
   const safeView=!commitLocked&&!closingShift&&!storageError&&
     (screen==='pos'?(!modal||modal==='history'||modal==='more'||modal==='held-orders'||(modal==='preorder-list'&&!confirmedSettlementId)):
-      !['pengaturan','backup'].includes(ownerTab))
+      ownerTab!=='backup')
   useLayoutEffect(()=>{syncSafeRef.current=safeView},[safeView])
   const syncNow=useRef<()=>void>(()=>{})
   useEffect(()=>{
@@ -255,7 +264,7 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
   const isDeliveryChannel = ['GoFood', 'GrabFood', 'ShopeeFood'].includes(orderType)
   const closeCommitDialog = () => {
     if (postingRef.current || pendingCommitRef.current) {
-      setCommitError('Penyimpanan belum terkonfirmasi. Coba lagi dengan pesanan yang sama; jangan menerima pembayaran dua kali.')
+      setCommitError(current=>current||'Penyimpanan belum terkonfirmasi. Coba lagi dengan pesanan yang sama; jangan menerima pembayaran dua kali.')
       return
     }
     setCommitError('')
@@ -303,14 +312,45 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
   const postCommit = async (candidate?: PendingCommit) => {
     if (postingRef.current) return
     if (!pendingCommitRef.current && candidate) pendingCommitRef.current = candidate
-    const attempt = pendingCommitRef.current
-    if (!attempt) return
+    const initialAttempt = pendingCommitRef.current
+    if (!initialAttempt) return
+    let attempt:PendingCommit=initialAttempt
     postingRef.current = true
     setPosting(true)
     setCommitQueued(true)
     setCommitError('')
+    setSettingsCanDiscard(false)
+    let explicitRejection=false
     try {
-      await savePosStore(attempt.next)
+      // Never rebase an unknown ACK/network failure. The D1 driver retries the
+      // exact persisted request; only an explicit stale-revision rejection permits
+      // a fresh snapshot, with the SAME sale ID, tender, shift, and item details.
+      for(let retries=0;;retries++){
+        try{explicitRejection=false;await savePosStore(attempt.next);break}
+        catch(error){
+          const code=(error as {code?:string})?.code
+          explicitRejection=[400,403,409,413,415,422].includes(Number((error as {status?:number})?.status))
+          if(!d1Mode||!['checkout','settings'].includes(attempt.kind)||retries>=2||!['revision_conflict','write_conflict'].includes(code??'')||lastSavedRef.current!==storeRef.current)throw error
+          const driver=getOnlineDriver()
+          if(!driver?.refresh)throw error
+          const rejected=attempt, audit=rejected.next.auditLog.at(-1)
+          if(!audit)throw error
+          let recovered:PendingCommit|undefined
+          const result=await driver.refresh(fresh=>{
+            if(rejected.kind==='checkout'&&rejected.receipt&&audit.action==='sale'){
+              const revised=rebaseCheckout(fresh,rejected.receipt,audit,isMasterDataset,import.meta.env.VITE_PRODUCTION_POS==='1')
+              recovered={...rejected,...revised}
+            }else if(rejected.kind==='settings'&&rejected.settingsBase&&rejected.settingsDraft&&audit.action==='settings_update'){
+              const settings=mergeSettings(rejected.settingsBase,rejected.settingsDraft,fresh.settings)
+              recovered={...rejected,next:{...fresh,settings,auditLog:[...fresh.auditLog,audit]}}
+            }else return false
+            lastSavedRef.current=fresh;setStore(fresh)
+            return true
+          })
+          if(result!=='updated'||!recovered)throw error
+          attempt=recovered;pendingCommitRef.current=attempt
+        }
+      }
       lastSavedRef.current = attempt.next
       storeRef.current = attempt.next
       setStore(attempt.next)
@@ -349,11 +389,26 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
         void requestReceiptPrint(attempt.receipt,attempt.next.settings)
       }
     } catch (error) {
-      setCommitError(`Simpan belum terkonfirmasi: ${describeStorageError(error)}. Coba lagi untuk pesanan yang sama.`)
+      if(attempt.kind==='settings')setSettingsCanDiscard(explicitRejection)
+      const code=(error as {code?:string})?.code
+      const explanation:Record<string,string>={insufficient_stock:'Stok bahan terkini tidak cukup.',opening_stock_required:'Saldo awal bahan belum tercatat.',master_bom_required:'BOM/resep menu belum lengkap.',menu_price_or_status_stale:'Menu atau harga berubah.',recipe_snapshot_mismatch:'Resep atau HPP berubah.',sale_shift_not_open:'Shift sudah ditutup.',preorder_sale_inactive:'Transaksi pre-order sudah tidak aktif.'}
+      setCommitError(attempt.kind==='settings'?'Pengaturan belum tersimpan: '+describeStorageError(error):explanation[code??'']?`${explanation[code!]} Penyimpanan ditolak. Jangan terima pembayaran ulang; hubungi pemilik.`:`Simpan belum terkonfirmasi: ${describeStorageError(error)}. Coba simpan pesanan yang sama; jangan terima pembayaran ulang.`)
     } finally {
       postingRef.current = false
       setPosting(false)
     }
+  }
+
+  const saveCloudSettings=(settings:AppSettings)=>{
+    if(pendingCommitRef.current){if(pendingCommitRef.current.kind==='settings')void postCommit();return}
+    const current=storeRef.current
+    if(lastSavedRef.current!==current){setCommitError('Tunggu penyimpanan data lain selesai, lalu coba lagi.');return}
+    const audit={id:createId(),createdAt:new Date().toISOString(),action:'settings_update' as const,detail:'Pengaturan outlet diperbarui'}
+    void postCommit({kind:'settings',settingsBase:current.settings,settingsDraft:settings,next:{...current,settings,auditLog:[...current.auditLog,audit]},success:'Pengaturan tersimpan di cloud'})
+  }
+  const discardCloudSettings=()=>{
+    if(postingRef.current||!settingsCanDiscard||pendingCommitRef.current?.kind!=='settings')return
+    pendingCommitRef.current=null;setCommitQueued(false);setSettingsCanDiscard(false);setCommitError('')
   }
 
   const finish = (label = 'Transaksi tersimpan • struk tersedia di riwayat') => {
@@ -361,6 +416,7 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
     if (!activeShift || cart.length === 0) return
     if(missingBomCart.length){setCommitError('Lengkapi resep menu dahulu: '+missingBomCart.join(', '));return}
     if(unopenedCart.length){setCommitError('Catat saldo awal bahan terlebih dahulu: '+unopenedCart.join(', '));return}
+    if(insufficientCart.length){setCommitError('Stok tidak cukup: '+insufficientCart.join(', ')+'. Jangan terima pembayaran ulang.');return}
     const paymentMethod: PaymentMethod = isDeliveryChannel ? 'Unpaid' : payment
     if (!Number.isSafeInteger(subtotal) || subtotal < 0) {
       setCommitError('Total rupiah tidak valid. Periksa harga dan jumlah menu.')
@@ -540,7 +596,7 @@ export function App({ storageWarning, isMasterDataset=false, onDatasetGuard }: A
 
   if (screen === 'owner') return <>
     {OwnerScreenView
-      ? <OwnerScreenView store={store} setStore={setStore} onBack={() => setScreen('pos')} darkMode={darkMode} onToggleTheme={toggleTheme} initialTab={ownerTab} onTabChange={setOwnerTab} onSyncGuard={guardOwnerSync} syncLabel={getOnlineDriver()?.refresh?syncLabel:undefined} isMasterDataset={isMasterDataset} />
+      ? <OwnerScreenView store={store} setStore={setStore} onBack={() => setScreen('pos')} darkMode={darkMode} onToggleTheme={toggleTheme} initialTab={ownerTab} onTabChange={setOwnerTab} onSyncGuard={guardOwnerSync} syncLabel={getOnlineDriver()?.refresh?syncLabel:undefined} isMasterDataset={isMasterDataset} saveCloudSettings={d1Mode?saveCloudSettings:undefined} settingsLocked={commitLocked&&pendingCommitRef.current?.kind==='settings'} settingsPosting={posting} settingsError={ownerTab==='pengaturan'?commitError:undefined} discardCloudSettings={settingsCanDiscard?discardCloudSettings:undefined} />
       : <div className="boot-screen">Memuat mode pemilik…</div>}
     {storageAlerts}
   </>

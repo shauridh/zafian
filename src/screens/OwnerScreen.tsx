@@ -6,6 +6,7 @@ import {
 
 import { expectedCashForShift, type PosStore } from '../domain/pos'
 import { money } from './owner/ui'
+import type { AppSettings } from '../domain/settings'
 import type { OwnerTab } from './owner/types'
 import { OverviewTab } from './owner/OverviewTab'
 import { MenuTab } from './owner/MenuTab'
@@ -27,6 +28,11 @@ type Props = {
   onTabChange?: (tab: OwnerTab) => void
   onSyncGuard?: (blocked: boolean) => void
   syncLabel?: string
+  saveCloudSettings?: (settings:AppSettings)=>void
+  settingsLocked?: boolean
+  settingsPosting?: boolean
+  settingsError?: string
+  discardCloudSettings?: ()=>void
 }
 
 const tabs = [
@@ -40,7 +46,7 @@ const tabs = [
   { id: 'backup' as const, label: 'Backup', icon: DatabaseBackup, title: 'Backup & data', subtitle: 'Unduh data, pulihkan perangkat, dan periksa audit log.' },
 ]
 
-export function OwnerScreen({ store, setStore, onBack, darkMode, onToggleTheme, initialTab = 'ringkasan', isMasterDataset=false, onTabChange, onSyncGuard, syncLabel }: Props) {
+export function OwnerScreen({ store, setStore, onBack, darkMode, onToggleTheme, initialTab = 'ringkasan', isMasterDataset=false, onTabChange, onSyncGuard, syncLabel,saveCloudSettings,settingsLocked,settingsPosting,settingsError,discardCloudSettings }: Props) {
   const [tab, setTab] = useState<OwnerTab>(initialTab)
   const changeTab=(next:OwnerTab)=>{setTab(next);onTabChange?.(next)}
   const [message, setMessage] = useState('')
@@ -55,7 +61,7 @@ export function OwnerScreen({ store, setStore, onBack, darkMode, onToggleTheme, 
   }
 
   const renderTab = () => {
-    const props = { store, setStore, notify, goTab: changeTab, isMasterDataset, onSyncGuard }
+    const props = { store, setStore, notify, goTab: changeTab, isMasterDataset, onSyncGuard,saveCloudSettings,settingsLocked,settingsPosting,settingsError,discardCloudSettings }
     switch (tab) {
       case 'menu': return <MenuTab {...props} />
       case 'kategori': return <CategoryTab {...props} />
@@ -76,8 +82,8 @@ export function OwnerScreen({ store, setStore, onBack, darkMode, onToggleTheme, 
           <div><strong>Sabana POS</strong><span>Mode pemilik • {store.settings.outletName}{syncLabel&&<small className="sync-indicator" role="status" aria-label={syncLabel}> · {syncLabel}</small>}</span>{store.settings.outletPhone && <span className="brand-phone">{store.settings.outletPhone}</span>}</div>
         </div>
         <div className="top-actions">
-          <button className="owner-back" onClick={onBack}><ArrowLeft size={15} /> Kasir</button>
-          <button className="top-status theme-status" onClick={onToggleTheme} aria-label="Ganti tema">{darkMode ? <Sun size={17} /> : <Moon size={17} />}</button>
+          <button className="owner-back" onClick={onBack} disabled={settingsLocked}><ArrowLeft size={15} /> Kasir</button>
+          <button className="top-status theme-status" onClick={onToggleTheme} disabled={settingsLocked} aria-label="Ganti tema">{darkMode ? <Sun size={17} /> : <Moon size={17} />}</button>
         </div>
       </header>
 
@@ -86,7 +92,7 @@ export function OwnerScreen({ store, setStore, onBack, darkMode, onToggleTheme, 
           <span className="owner-nav-label">KELOLA OUTLET</span>
           {tabs.map((item) => {
             const Icon = item.icon
-            return <button key={item.id} className={tab === item.id ? 'active' : ''} onClick={() => changeTab(item.id)} aria-current={tab === item.id ? 'page' : undefined}><Icon size={16} />{item.label}</button>
+            return <button key={item.id} disabled={settingsLocked} className={tab === item.id ? 'active' : ''} onClick={() => changeTab(item.id)} aria-current={tab === item.id ? 'page' : undefined}><Icon size={16} />{item.label}</button>
           })}
           <div className="owner-nav-foot">
             {activeShift ? <><span className="live-dot" /> Kas sistem shift aktif • {money(expectedCashForShift(store, activeShift))}</> : <>Shift belum dibuka</>}
