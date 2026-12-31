@@ -60,7 +60,7 @@ export function resolveDashboardPeriod(preset: SummaryPeriod, now = new Date(), 
 function preceding(range: DashboardRange): DashboardRange {
   return withRange(range.preset, addDays(range.start, -range.days), addDays(range.start, -1))
 }
-function timestampMs(iso: string | undefined): number | null {
+export function timestampMs(iso: string | undefined): number | null {
   // Persisted timestamps include an explicit offset. Reject normalized invalid dates
   // and ambiguous local strings rather than attributing them to the wrong period.
   if (typeof iso !== 'string') return null

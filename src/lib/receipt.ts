@@ -1,5 +1,6 @@
 import type { AppSettings, ReceiptAlign, ReceiptFontSize } from '../domain/settings'
-import type { Transaction } from '../domain/pos'
+import type { PreOrder, Transaction } from '../domain/pos'
+import { historyWibTimestamp } from '../domain/transaction-history'
 import { getPrinterTransportStatus, sendReceiptText } from './printer-connection'
 
 export type ReceiptBranding = {
@@ -142,6 +143,53 @@ export function buildReceiptText(transaction: Transaction, branding: ReceiptBran
     }
   }
   return rows.join('\n')
+}
+
+/** The unique stored pre-order ID is its receipt reference (no new sale number). */
+export function preOrderReference(order: Pick<PreOrder,'id'>):string {return 'PO-'+order.id.slice(-8).toUpperCase()}
+
+/** Booking/DP evidence is not a sale receipt. A later completed order can instead
+ * show the recorded settlement; no payment provider or stock mutation occurs. */
+export function buildPreOrderReceiptText(order:PreOrder, branding:ReceiptBranding={}, linked?:Transaction):string {
+  const config=resolveBranding(branding),width=config.paperWidth===80?42:32,line='-'.repeat(width)
+  const rows:string[]=[]
+  const clean=(v:string)=>v.replace(/[\x00-\x1f\x7f]/g,' ')
+  const add=(v:string)=>rows.push(...wrapLine(clean(v),width))
+  const pair=(label:string,value:string)=>{if(label.length+value.length+1>width){add(label);add(value)}else rows.push(label+' '.repeat(width-label.length-value.length)+value)}
+  if(import.meta.env?.VITE_PRODUCTION_POS!=='1'){
+    if(import.meta.env?.VITE_STANDALONE_SESSION==='1')add('STAGING - BUKAN BUKTI BAYAR')
+    else if(config.stagingDataset==='master'){add('MASTER IMPOR - STAGING');add('SIMULASI - BUKAN BUKTI BAYAR')}
+    else if(import.meta.env?.VITE_SITES_AUTH==='1')add('DATA DUMMY - BUKAN BUKTI BAYAR')
+  }
+  for(const v of [config.businessName.toUpperCase(),config.outletName,config.outletPhone])if(v)for(const part of wrapLine(clean(v),width))rows.push(alignLine(part,width,config.headerAlign))
+  rows.push(line)
+  const validLink=Boolean(linked&&order.transactionId&&linked.id===order.transactionId)
+  const inactive=order.status==='cancelled'||(validLink&&linked?.status!=='completed')
+  const settled=order.status==='completed'&&validLink&&linked?.status==='completed'
+  add(settled?'BUKTI PELUNASAN PRE-ORDER':'BUKTI PRE-ORDER / DP')
+  if(config.reprint)add('SALINAN - CETAK ULANG')
+  add(preOrderReference(order));add('ID: '+order.id)
+  add('Dipesan: '+historyWibTimestamp(order.createdAt)+' WIB')
+  // datetime-local from the pickup form is an outlet wall time, not UTC.
+  const pickup=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(order.pickupAt)?order.pickupAt+'+07:00':order.pickupAt
+  add('Ambil: '+historyWibTimestamp(pickup)+' WIB')
+  add('Nama: '+order.customerName)
+  if(config.showOrderType)add('Tipe: '+order.orderType)
+  if(validLink&&linked)add('Struk: '+linked.number)
+  rows.push(line)
+  for(const item of order.items){add(item.qty+'x '+item.name);pair('',money(item.price*item.qty))}
+  rows.push(line);pair('TOTAL PESANAN',money(order.total));pair('DP TERCATAT',money(order.dp))
+  if(order.dp>0)add('Metode DP: '+(order.paymentMethod==='QRIS'?'QRIS manual':order.paymentMethod==='Unpaid'?'Belum dibayar':order.paymentMethod))
+  if(inactive){add(order.status==='cancelled'?'STATUS: DIBATALKAN':`STATUS TRANSAKSI: ${linked?.status==='refunded'?'REFUND':'VOID'}`);add('Bukan bukti lunas. Periksa pengembalian dana.')}
+  else if(settled){pair('PELUNASAN',money(Math.max(0,order.total-order.dp)));pair('SISA',money(0));if(order.total>order.dp)add('Metode pelunasan: '+(order.paymentMethod==='QRIS'?'QRIS manual':order.paymentMethod));add('STATUS: LUNAS TERCATAT')}
+  else if(order.status==='completed'){add('STATUS: PERLU VERIFIKASI');add('Referensi penjualan belum valid.')}
+  else {pair('SISA',money(Math.max(0,order.total-order.dp)));add(order.status==='processing'?'STATUS: DIPROSES':order.status==='dp_received'?'STATUS: DP DITERIMA':'STATUS: PESANAN DICATAT');add(order.dp===0?'Belum ada DP. Bukan bukti bayar.':order.dp===order.total?'DP penuh; bukan struk penjualan.':'Bukti DP, bukan bukti lunas.');if(order.paymentMethod==='QRIS'&&order.dp>0)add('QRIS dicatat manual')}
+  rows.push(line);for(const v of config.footer.split('\n'))for(const part of wrapLine(clean(v),width))rows.push(alignLine(part,width,config.footerAlign))
+  return rows.join('\n')
+}
+
+export function printPreOrderReceiptPreferred(order:PreOrder, branding:ReceiptBranding={}, linked?:Transaction):Promise<PrintOutcome>{
+  return printTextPreferred(buildPreOrderReceiptText(order,branding,linked),preOrderReference(order),branding)
 }
 
 function escapeHtml(value: string): string {

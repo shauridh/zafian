@@ -68,12 +68,13 @@ export function useDialogFocus(containerRef: RefObject<HTMLElement | null>, onCl
   }, [containerRef])
 }
 
-type Variant = 'default' | 'small' | 'history'
+type Variant = 'default' | 'small' | 'history' | 'transaction-history'
 
 const variantClass: Record<Variant, string> = {
   default: 'modal',
   small: 'modal small',
   history: 'modal history-modal',
+  'transaction-history': 'modal history-modal transaction-history-modal',
 }
 
 /**
